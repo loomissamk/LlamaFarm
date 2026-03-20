@@ -12,6 +12,8 @@ name: llamafarm-bundle
 
 services:
   llamafarm:
+    gpus: all
+
     deploy:
       resources:
         reservations:
