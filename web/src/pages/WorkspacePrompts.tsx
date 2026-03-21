@@ -3,19 +3,21 @@ import { BookText, RefreshCw, Save } from 'lucide-react';
 import type { WorkspaceFileResponse } from '@/types/api';
 import { getWorkspaceFile, putWorkspaceFile } from '@/lib/api';
 
-type WorkspaceFileName = 'AGENTS.md' | 'SOUL.md';
+type WorkspaceFileName = 'AGENTS.md' | 'SOUL.md' | 'TOOLS.md';
 
-const WORKSPACE_FILES: WorkspaceFileName[] = ['AGENTS.md', 'SOUL.md'];
+const WORKSPACE_FILES: WorkspaceFileName[] = ['AGENTS.md', 'SOUL.md', 'TOOLS.md'];
 
 export default function WorkspacePrompts() {
   const [activeFile, setActiveFile] = useState<WorkspaceFileName>('AGENTS.md');
   const [files, setFiles] = useState<Record<WorkspaceFileName, WorkspaceFileResponse>>({
     'AGENTS.md': { name: 'AGENTS.md', content: '', exists: false },
     'SOUL.md': { name: 'SOUL.md', content: '', exists: false },
+    'TOOLS.md': { name: 'TOOLS.md', content: '', exists: false },
   });
   const [drafts, setDrafts] = useState<Record<WorkspaceFileName, string>>({
     'AGENTS.md': '',
     'SOUL.md': '',
+    'TOOLS.md': '',
   });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -43,11 +45,17 @@ export default function WorkspacePrompts() {
           content: '',
           exists: false,
         },
+        'TOOLS.md': results.find((file) => file.name === 'TOOLS.md') ?? {
+          name: 'TOOLS.md',
+          content: '',
+          exists: false,
+        },
       };
       setFiles(nextFiles);
       setDrafts({
         'AGENTS.md': nextFiles['AGENTS.md'].content,
         'SOUL.md': nextFiles['SOUL.md'].content,
+        'TOOLS.md': nextFiles['TOOLS.md'].content,
       });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load workspace prompt files');
@@ -104,8 +112,9 @@ export default function WorkspacePrompts() {
             <h2 className="text-base font-semibold text-white">Prompt Files</h2>
           </div>
           <p className="mt-2 max-w-3xl text-sm text-gray-400">
-            Edit the live workspace copies of <code>AGENTS.md</code> and <code>SOUL.md</code>.
-            New agent turns pick up these files directly from the running workspace after save.
+            Edit the live workspace copies of <code>AGENTS.md</code>, <code>SOUL.md</code>, and{' '}
+            <code>TOOLS.md</code>. New agent turns pick up these files directly from the running
+            workspace after save.
           </p>
         </div>
       </div>

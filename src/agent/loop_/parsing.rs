@@ -675,6 +675,26 @@ fn normalize_task_plan_arguments(
                 );
             }
 
+            // If action resolved to "create" but no tasks were provided, downgrade to
+            // "list" so the model receives current task state instead of a hard error.
+            // This handles the common model failure mode of calling task_plan with
+            // {"hint":"create"} or {"action":"create"} without a tasks array.
+            let has_tasks = map
+                .get("tasks")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|t| !t.is_empty());
+            if !has_tasks
+                && map
+                    .get("action")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|a| a == "create")
+            {
+                map.insert(
+                    "action".to_string(),
+                    serde_json::Value::String("list".to_string()),
+                );
+            }
+
             serde_json::Value::Object(map)
         }
         serde_json::Value::String(raw) => normalize_string_argument(&raw)

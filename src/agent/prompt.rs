@@ -132,6 +132,14 @@ impl PromptSection for ToolsSection {
                 tool.parameters_schema()
             );
         }
+        out.push_str(
+            "\n### Tool Selection Rules\n\
+             - Use `shell` for any immediate command execution (echo, ls, lsusb, git, python, pip, etc.)\n\
+             - Use `file_read` / `file_write` / `file_edit` for file operations — not shell redirection\n\
+             - Use `task_plan` ONLY to manage a multi-step checklist; never to run a command\n\
+             - When calling `task_plan` with action='create', you MUST include the `tasks` array in the same call\n\
+             - Use `cron_add` or `schedule` only for delayed/recurring execution, never for immediate one-off commands\n",
+        );
         if !ctx.dispatcher_instructions.is_empty() {
             out.push('\n');
             out.push_str(ctx.dispatcher_instructions);

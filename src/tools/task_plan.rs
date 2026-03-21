@@ -280,7 +280,10 @@ impl Tool for TaskPlanTool {
 
     fn description(&self) -> &str {
         "Manage a task checklist for the current session. Use to break complex work into steps and track progress.\n\
-         Actions: create (batch), add (single), update (change status), list (view all), delete (clear all)."
+         Actions: create (batch), add (single), update (change status), list (view all), delete (clear all).\n\
+         IMPORTANT: For action='create' you MUST provide a non-empty 'tasks' array with 'title' strings in the same call.\n\
+         Example: {\"action\":\"create\",\"tasks\":[{\"title\":\"Step 1\"},{\"title\":\"Step 2\"}]}\n\
+         Do NOT call with action='create' without the tasks array — it will fail."
     }
 
     fn parameters_schema(&self) -> serde_json::Value {
