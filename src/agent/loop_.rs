@@ -1558,7 +1558,10 @@ fn should_short_circuit_after_tool_execution(
     false
 }
 
-fn synthesize_grounded_final_answer(records: &[SuccessfulToolRecord]) -> Option<String> {
+fn synthesize_grounded_final_answer(
+    records: &[SuccessfulToolRecord],
+    history: &[ChatMessage],
+) -> Option<String> {
     let last_task_plan = records
         .iter()
         .enumerate()
@@ -1574,6 +1577,11 @@ fn synthesize_grounded_final_answer(records: &[SuccessfulToolRecord]) -> Option<
             .and_then(|value| value.as_str())
             .unwrap_or_default();
         if action == "create" && !has_later_execution {
+            // For action-oriented requests, do not return a terminal "plan created" answer —
+            // the orchestration loop must continue into execution, not stop here.
+            if should_auto_plan_current_request(history) {
+                return None;
+            }
             if let Some(tasks) = record
                 .arguments
                 .get("tasks")
@@ -2413,7 +2421,7 @@ pub(crate) async fn run_tool_call_loop(
                 }
                 if successful_tool_execution_seen {
                     if let Some(fallback) =
-                        synthesize_grounded_final_answer(&recent_successful_tool_records)
+                        synthesize_grounded_final_answer(&recent_successful_tool_records, history)
                     {
                         runtime_trace::record_event(
                             "llm_error_grounded_fallback",
@@ -2529,7 +2537,7 @@ pub(crate) async fn run_tool_call_loop(
                     }),
                 );
                 if let Some(final_text) =
-                    synthesize_grounded_final_answer(&recent_successful_tool_records)
+                    synthesize_grounded_final_answer(&recent_successful_tool_records, history)
                 {
                     return return_final_response(
                         history,
@@ -2574,7 +2582,7 @@ pub(crate) async fn run_tool_call_loop(
                 // successful tool call — the turn is done; don't spend another LLM round.
                 if successful_tool_execution_seen && !recent_successful_tool_records.is_empty() {
                     if let Some(final_text) =
-                        synthesize_grounded_final_answer(&recent_successful_tool_records)
+                        synthesize_grounded_final_answer(&recent_successful_tool_records, history)
                     {
                         runtime_trace::record_event(
                             "tool_call_grounded_early_exit",
@@ -2725,7 +2733,7 @@ pub(crate) async fn run_tool_call_loop(
                 );
                 if successful_tool_execution_seen {
                     if let Some(fallback) =
-                        synthesize_grounded_final_answer(&recent_successful_tool_records)
+                        synthesize_grounded_final_answer(&recent_successful_tool_records, history)
                     {
                         final_text = fallback;
                         runtime_trace::record_event(
@@ -2767,7 +2775,7 @@ pub(crate) async fn run_tool_call_loop(
 
             if grounding_issue && !can_retry_grounding {
                 if let Some(fallback) =
-                    synthesize_grounded_final_answer(&recent_successful_tool_records)
+                    synthesize_grounded_final_answer(&recent_successful_tool_records, history)
                 {
                     final_text = fallback;
                     runtime_trace::record_event(
@@ -3211,12 +3219,7 @@ pub(crate) async fn run_tool_call_loop(
         let iteration_had_only_task_plan_create =
             !iteration_executed_non_plan_tool
                 && current_successful_tool_records.iter().any(|record| {
-                    record.name == "task_plan"
-                        && record
-                            .arguments
-                            .get("action")
-                            .and_then(|v| v.as_str())
-                            .is_some_and(|a| a == "create")
+                    record.name == "task_plan" && task_plan_call_is_create(&record.arguments)
                 });
         // Track web_search_tool without web_fetch so we can prompt the model to
         // read the actual pages instead of just citing search snippets.
@@ -3287,7 +3290,7 @@ pub(crate) async fn run_tool_call_loop(
             && should_short_circuit_after_tool_execution(history, &recent_successful_tool_records)
         {
             if let Some(final_text) =
-                synthesize_grounded_final_answer(&recent_successful_tool_records)
+                synthesize_grounded_final_answer(&recent_successful_tool_records, history)
             {
                 runtime_trace::record_event(
                     "tool_execution_grounded_fast_exit",
@@ -8786,12 +8789,84 @@ Tail"#;
             },
         ];
 
-        let answer = synthesize_grounded_final_answer(&records)
+        let answer = synthesize_grounded_final_answer(&records, &[])
             .expect("python execution should outrank a prior task plan summary");
 
         assert!(answer.contains("created and executed successfully"));
         assert!(answer.contains("```text\n4\n```"));
         assert!(!answer.starts_with("Task plan created with"));
+    }
+
+    #[test]
+    fn synthesize_grounded_final_answer_plan_only_returns_plan_summary() {
+        // Plan-only requests ("make me a plan") should still get a "Task plan created" answer.
+        let records = vec![SuccessfulToolRecord {
+            name: "task_plan".into(),
+            arguments: serde_json::json!({
+                "action": "create",
+                "tasks": [
+                    {"title": "Step A"},
+                    {"title": "Step B"},
+                ]
+            }),
+            output: "Task plan created.".into(),
+        }];
+
+        // Empty history → not action-oriented → plan summary should be returned.
+        let answer = synthesize_grounded_final_answer(&records, &[])
+            .expect("plan-only flow should still synthesize a plan summary");
+        assert!(answer.starts_with("Task plan created with 2 steps:"));
+        assert!(answer.contains("Step A"));
+        assert!(answer.contains("Step B"));
+    }
+
+    #[test]
+    fn synthesize_grounded_final_answer_action_request_suppresses_plan_only_answer() {
+        // For action-oriented requests, plan-create must NOT be treated as terminal —
+        // the loop should continue into execution.  Verify that synthesize returns None.
+        let records = vec![SuccessfulToolRecord {
+            name: "task_plan".into(),
+            arguments: serde_json::json!({
+                "action": "create",
+                "tasks": [
+                    {"title": "Run shell command"},
+                    {"title": "Write a file"},
+                    {"title": "Delete the file"},
+                ]
+            }),
+            output: "Task plan created.".into(),
+        }];
+
+        // History contains a multi-step action request → should_auto_plan_current_request=true
+        let history = vec![ChatMessage::user(
+            "run a shell command, write a file, then delete it",
+        )];
+
+        let answer = synthesize_grounded_final_answer(&records, &history);
+        assert!(
+            answer.is_none(),
+            "action-oriented plan-create should return None so execution continues, got: {answer:?}"
+        );
+    }
+
+    #[test]
+    fn iteration_had_only_task_plan_create_detects_tasks_array_form() {
+        // Regression: task_plan called with {"tasks":[...]} (no explicit "action":"create")
+        // must still be detected as a create so the post-plan continuation fires.
+        let record = SuccessfulToolRecord {
+            name: "task_plan".into(),
+            arguments: serde_json::json!({
+                "tasks": [
+                    {"title": "Do thing A"},
+                    {"title": "Do thing B"},
+                ]
+            }),
+            output: "Task plan created.".into(),
+        };
+        assert!(
+            task_plan_call_is_create(&record.arguments),
+            "tasks-array form must be recognised as a create call"
+        );
     }
 
     #[test]
