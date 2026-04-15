@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::{Arc, RwLock};
 
 pub struct OllamaProvider {
     base_url: String,
@@ -19,10 +20,15 @@ pub struct OllamaProvider {
     gpu_layers: Option<i32>,
     /// Index of the GPU to use for the largest tensor weight (default 0).
     main_gpu: Option<u32>,
-    /// Context window override (tokens). `None` uses the model's baked-in default.
-    /// Set to e.g. 32768 or 65536 for long autonomous runs.
-    /// Pair with `OLLAMA_KV_CACHE_TYPE=q8_0` server env to fit large contexts in VRAM.
+    /// Context window override (tokens).
+    /// - `None` → auto-detect: LlamaFarm fetches the model's native context length via
+    ///   `/api/show` and uses it, so the full context the model was trained on is available.
+    /// - `Some(n)` → use exactly n tokens (manual override or from `OLLAMA_NUM_CTX`).
+    /// Pair with `OLLAMA_KV_CACHE_TYPE=q8_0` server env to halve KV cache VRAM usage.
     num_ctx: Option<u32>,
+    /// Cache of model-name → resolved num_ctx to avoid a `/api/show` round-trip on
+    /// every request when operating in auto-detect mode.
+    ctx_cache: Arc<RwLock<HashMap<String, u32>>>,
 }
 
 // ─── Request Structures ───────────────────────────────────────────────────────
@@ -222,6 +228,7 @@ impl OllamaProvider {
             gpu_layers,
             main_gpu,
             num_ctx,
+            ctx_cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -294,12 +301,52 @@ impl OllamaProvider {
             .to_string()
     }
 
+    /// Return the effective num_ctx for `model`.
+    ///
+    /// Resolution order:
+    /// 1. Caller-configured / env-var value (`self.num_ctx`) — explicit wins.
+    /// 2. Cache hit from a previous auto-detect for this model.
+    /// 3. Live `/api/show` lookup → model's native `context_length`.
+    /// 4. Fallback: 32768 (safe default for agentic runs, much better than
+    ///    Ollama's hardcoded 2048).
+    ///
+    /// The result is memoized so subsequent requests pay zero extra latency.
+    async fn resolve_num_ctx(&self, model: &str) -> u32 {
+        if let Some(n) = self.num_ctx {
+            return n;
+        }
+        // Check cache first (read lock — contention-free in the normal case).
+        if let Ok(cache) = self.ctx_cache.read() {
+            if let Some(&cached) = cache.get(model) {
+                return cached;
+            }
+        }
+        // Cache miss: ask Ollama for the model's native context length.
+        let resolved = match self.show_model(model).await {
+            Ok(info) => {
+                let native = info.context_length();
+                // Cap at 131072 (128k) — sensible ceiling even for models that
+                // report larger values, and avoids KV-cache OOM on most hardware.
+                u32::try_from(native.min(131_072)).unwrap_or(131_072)
+            }
+            Err(e) => {
+                tracing::debug!(model, "auto ctx lookup failed ({e}), using 32768 fallback");
+                32_768
+            }
+        };
+        if let Ok(mut cache) = self.ctx_cache.write() {
+            cache.insert(model.to_string(), resolved);
+        }
+        resolved
+    }
+
     fn build_chat_request(
         &self,
         messages: Vec<Message>,
         model: &str,
         temperature: f64,
         tools: Option<&[serde_json::Value]>,
+        num_ctx: u32,
     ) -> ChatRequest {
         ChatRequest {
             model: model.to_string(),
@@ -309,7 +356,7 @@ impl OllamaProvider {
                 temperature,
                 num_gpu: self.gpu_layers,
                 main_gpu: self.main_gpu,
-                num_ctx: self.num_ctx,
+                num_ctx: Some(num_ctx),
             },
             think: self.reasoning_enabled,
             tools: tools.map(|t| t.to_vec()),
@@ -453,7 +500,8 @@ impl OllamaProvider {
         should_auth: bool,
         tools: Option<&[serde_json::Value]>,
     ) -> anyhow::Result<ApiChatResponse> {
-        let request = self.build_chat_request(messages, model, temperature, tools);
+        let num_ctx = self.resolve_num_ctx(model).await;
+        let request = self.build_chat_request(messages, model, temperature, tools, num_ctx);
 
         let url = format!("{}/api/chat", self.base_url);
 
@@ -1220,6 +1268,7 @@ mod tests {
             "llama3",
             0.7,
             None,
+            32_768,
         );
 
         let json = serde_json::to_value(request).unwrap();
@@ -1240,6 +1289,7 @@ mod tests {
             "llama3",
             0.7,
             None,
+            32_768,
         );
 
         let json = serde_json::to_value(request).unwrap();
