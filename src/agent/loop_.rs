@@ -953,6 +953,24 @@ fn task_plan_call_is_create(arguments: &serde_json::Value) -> bool {
             .get("tasks")
             .and_then(|value| value.as_array())
             .is_some_and(|tasks| !tasks.is_empty())
+        || arguments
+            .get("hint")
+            .and_then(|value| value.as_str())
+            .is_some_and(|hint| hint == "create")
+}
+
+/// Returns true if a completed tool record represents a successful task_plan create,
+/// detected via arguments (any supported schema) OR the tool output text.
+fn task_plan_record_is_create(record: &SuccessfulToolRecord) -> bool {
+    if record.name != "task_plan" {
+        return false;
+    }
+    if task_plan_call_is_create(&record.arguments) {
+        return true;
+    }
+    // Fallback: tool output says "Created N task(s)" regardless of argument form
+    let out = record.output.to_ascii_lowercase();
+    out.contains("created") && (out.contains("task") || out.contains("step"))
 }
 
 fn should_require_task_plan_before_execution(
@@ -1581,12 +1599,13 @@ fn synthesize_grounded_final_answer(
         let has_later_execution = records[idx + 1..]
             .iter()
             .any(|later| later.name != "task_plan");
+        let is_create = task_plan_record_is_create(record);
         let action = record
             .arguments
             .get("action")
             .and_then(|value| value.as_str())
             .unwrap_or_default();
-        if action == "create" && !has_later_execution {
+        if is_create && !has_later_execution {
             // For action-oriented requests, do not return a terminal "plan created" answer —
             // the orchestration loop must continue into execution, not stop here.
             if should_auto_plan_current_request(history) {
@@ -3228,9 +3247,9 @@ pub(crate) async fn run_tool_call_loop(
             });
         let iteration_had_only_task_plan_create =
             !iteration_executed_non_plan_tool
-                && current_successful_tool_records.iter().any(|record| {
-                    record.name == "task_plan" && task_plan_call_is_create(&record.arguments)
-                });
+                && current_successful_tool_records
+                    .iter()
+                    .any(task_plan_record_is_create);
         // Track web_search_tool without web_fetch so we can prompt the model to
         // read the actual pages instead of just citing search snippets.
         let iteration_had_web_search_without_fetch =
