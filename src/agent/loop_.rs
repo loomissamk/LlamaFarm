@@ -927,6 +927,17 @@ fn actionable_request_step_count(text: &str) -> usize {
 
 fn is_planning_only_request(text: &str) -> bool {
     let lowered = text.to_ascii_lowercase();
+    let asks_for_plan = lowered.contains("task plan")
+        || lowered.contains("implementation plan")
+        || lowered.contains("create a plan")
+        || lowered.contains("make a plan")
+        || lowered.contains("give me a plan");
+    let asks_for_execution = lowered.contains("execute")
+        || lowered.contains("run it")
+        || lowered.contains("do it")
+        || lowered.contains("carry out")
+        || lowered.contains("implement");
+
     lowered.contains("only create the plan")
         || lowered.contains("only make a plan")
         || lowered.contains("plan only")
@@ -934,6 +945,41 @@ fn is_planning_only_request(text: &str) -> bool {
         || lowered.contains("what is next")
         || lowered.contains("next task")
         || lowered.contains("implementation plan before any tool actions")
+        || (asks_for_plan && !asks_for_execution)
+}
+
+fn has_high_value_task_plan_signal(text: &str) -> bool {
+    static TASK_PLAN_SIGNAL_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?ix)
+            \b(
+                test\s+all
+                |all\s+tool(?:\s+calls?)?
+                |every\s+tool
+                |each\s+tool
+                |full\s+(?:workflow|sweep|validation|verification)
+                |exhaustive
+                |batch
+                |delegate
+                |delegation
+                |parallel
+                |federat(?:e|ed|ion)
+                |local\s+and\s+remote
+                |both\s+(?:hosts|boxes|machines|nodes)
+                |multi[-\s]?host
+                |multi[-\s]?machine
+                |track\s+progress
+                |checklist
+                |task\s+plan
+                |create\s+a\s+plan
+                |make\s+a\s+plan
+            )\b
+            ",
+        )
+        .unwrap()
+    });
+
+    TASK_PLAN_SIGNAL_RE.is_match(text)
 }
 
 fn should_auto_plan_current_request(history: &[ChatMessage]) -> bool {
@@ -941,7 +987,12 @@ fn should_auto_plan_current_request(history: &[ChatMessage]) -> bool {
         return false;
     };
 
-    !is_planning_only_request(request) && actionable_request_step_count(request) >= 2
+    if is_planning_only_request(request) {
+        return false;
+    }
+
+    let step_count = actionable_request_step_count(request);
+    step_count >= 4 || has_high_value_task_plan_signal(request)
 }
 
 fn task_plan_call_is_create(arguments: &serde_json::Value) -> bool {
@@ -1019,6 +1070,65 @@ struct TaskPlanSnapshot {
     items: Vec<TaskPlanItemSnapshot>,
 }
 
+fn task_plan_items_from_create_arguments(
+    arguments: &serde_json::Value,
+) -> Vec<TaskPlanItemSnapshot> {
+    arguments
+        .get("tasks")
+        .or_else(|| arguments.get("steps"))
+        .and_then(|value| value.as_array())
+        .map(|tasks| {
+            tasks.iter()
+                .enumerate()
+                .filter_map(|(idx, task)| {
+                    let title = ["title", "description", "name", "task_name", "step", "command"]
+                        .iter()
+                        .find_map(|&key| {
+                            task.get(key)
+                                .and_then(|value| value.as_str())
+                                .map(str::trim)
+                                .filter(|title| !title.is_empty())
+                        })?;
+                    let status = task
+                        .get("status")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("pending");
+
+                    Some(TaskPlanItemSnapshot {
+                        id: idx + 1,
+                        title: title.to_string(),
+                        status: status.to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_task_plan_items_from_output(output: &str) -> Vec<TaskPlanItemSnapshot> {
+    static TASK_PLAN_OUTPUT_ITEM_RE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^\s*-\s*\[(\d+)\]\s*\[([a-z_]+)\]\s+(.+?)\s*$").unwrap()
+    });
+
+    TASK_PLAN_OUTPUT_ITEM_RE
+        .captures_iter(output)
+        .filter_map(|captures| {
+            let id = captures.get(1)?.as_str().parse::<usize>().ok()?;
+            let status = captures.get(2)?.as_str().trim();
+            let title = captures.get(3)?.as_str().trim();
+            if status.is_empty() || title.is_empty() {
+                return None;
+            }
+
+            Some(TaskPlanItemSnapshot {
+                id,
+                title: title.to_string(),
+                status: status.to_string(),
+            })
+        })
+        .collect()
+}
+
 fn task_plan_snapshot(records: &[SuccessfulToolRecord]) -> Option<TaskPlanSnapshot> {
     let mut items: BTreeMap<usize, TaskPlanItemSnapshot> = BTreeMap::new();
 
@@ -1033,39 +1143,27 @@ fn task_plan_snapshot(records: &[SuccessfulToolRecord]) -> Option<TaskPlanSnapsh
             .and_then(|value| value.as_str())
             .unwrap_or_default();
 
+        if task_plan_call_is_create(&record.arguments) {
+            items.clear();
+            let parsed_items = task_plan_items_from_create_arguments(&record.arguments);
+            let parsed_items = if parsed_items.is_empty() {
+                parse_task_plan_items_from_output(&record.output)
+            } else {
+                parsed_items
+            };
+            for item in parsed_items {
+                items.insert(item.id, item);
+            }
+            continue;
+        }
+
         match action {
-            "create" => {
-                items.clear();
-                let raw_tasks = record
-                    .arguments
-                    .get("tasks")
-                    .or_else(|| record.arguments.get("steps"))
-                    .and_then(|value| value.as_array());
-                if let Some(tasks) = raw_tasks {
-                    for (idx, task) in tasks.iter().enumerate() {
-                        // Accept title/description/name/task_name/step/command — same
-                        // normalisation used by the task_plan tool's normalize_task_item.
-                        let title = ["title", "description", "name", "task_name", "step", "command"]
-                            .iter()
-                            .find_map(|&key| {
-                                task.get(key)
-                                    .and_then(|value| value.as_str())
-                                    .map(str::trim)
-                                    .filter(|t| !t.is_empty())
-                            })
-                            .unwrap_or("Untitled task");
-                        let status = task
-                            .get("status")
-                            .and_then(|value| value.as_str())
-                            .unwrap_or("pending");
-                        items.insert(
-                            idx + 1,
-                            TaskPlanItemSnapshot {
-                                id: idx + 1,
-                                title: title.to_string(),
-                                status: status.to_string(),
-                            },
-                        );
+            "list" => {
+                let parsed_items = parse_task_plan_items_from_output(&record.output);
+                if !parsed_items.is_empty() {
+                    items.clear();
+                    for item in parsed_items {
+                        items.insert(item.id, item);
                     }
                 }
             }
@@ -1480,15 +1578,21 @@ fn synthesize_python_execution_answer(records: &[SuccessfulToolRecord]) -> Optio
             continue;
         }
 
-        let command = record_argument_string(run_record, "command")?;
-        let file_write_record = records[..=idx].iter().rev().find(|record| {
+        let Some(command) = record_argument_string(run_record, "command") else {
+            continue;
+        };
+        let Some(file_write_record) = records[..=idx].iter().rev().find(|record| {
             record.name == "file_write"
                 && record_argument_string(record, "path").is_some_and(|path| {
                     path.ends_with(".py") && shell_command_runs_python_script(command, path)
                 })
-        })?;
+        }) else {
+            continue;
+        };
 
-        let path = record_argument_string(file_write_record, "path")?;
+        let Some(path) = record_argument_string(file_write_record, "path") else {
+            continue;
+        };
         let output = run_record.output.trim();
         if output.is_empty() {
             continue;
@@ -1628,24 +1732,12 @@ fn synthesize_grounded_final_answer(
             if should_auto_plan_current_request(history) {
                 return None;
             }
-            if let Some(tasks) = record
-                .arguments
-                .get("tasks")
-                .and_then(|value| value.as_array())
-            {
-                let titles = tasks
-                    .iter()
-                    .filter_map(|task| task.get("title").and_then(|value| value.as_str()))
-                    .map(str::trim)
-                    .filter(|title| !title.is_empty())
-                    .collect::<Vec<_>>();
-                if !titles.is_empty() {
-                    let mut answer = format!("Task plan created with {} steps:", titles.len());
-                    for (idx, title) in titles.iter().enumerate() {
-                        answer.push_str(&format!("\n{}. {}", idx + 1, title));
-                    }
-                    return Some(answer);
+            if let Some(snapshot) = task_plan_snapshot(&records[..=idx]) {
+                let mut answer = format!("Task plan created with {} steps:", snapshot.items.len());
+                for item in snapshot.items {
+                    answer.push_str(&format!("\n{}. {}", item.id, item.title));
                 }
+                return Some(answer);
             }
         }
 
@@ -3428,6 +3520,9 @@ pub(crate) async fn run_tool_call_loop(
             } else if iteration_had_only_task_plan_create {
                 build_agentic_web_research_followup_prompt(history, &recent_successful_tool_records)
                     .or_else(|| build_post_plan_create_start_prompt(&recent_successful_tool_records))
+                    // Fallback: snapshot unavailable (args had no tasks array), but we know a plan
+                    // was created — always force execution so the model doesn't just summarise.
+                    .or_else(|| Some("Internal continuation: task plan created. Begin execution NOW — use task_plan(action:list) to retrieve the steps, then immediately call the tool for step 1. Do not describe or summarise the plan, just execute.".to_string()))
             } else {
                 build_agentic_web_research_followup_prompt(history, &recent_successful_tool_records)
             }
@@ -3667,7 +3762,9 @@ pub(crate) fn build_ipc_state_usage_instructions(tools_registry: &[Box<dyn Tool>
 
 pub(crate) fn build_auto_plan_execute_instructions() -> String {
     "\n## Auto Plan & Execute\n\n\
-     For any request with multiple actionable steps, follow this exact pattern without stopping:\n\
+     Use `task_plan` only when it materially helps: long or branching work, batch/exhaustive checks, multi-host or delegated work, or anything that needs progress tracking across many tool calls.\n\
+     For short direct tasks, execute immediately without planning.\n\n\
+     When a request clearly needs a task plan, follow this exact pattern without stopping:\n\
      1. Call `task_plan` with action=create and a `tasks` array listing every step.\n\
      2. Immediately — in the same turn — start executing step 1 using real tools.\n\
      3. After each step succeeds, call `task_plan` with action=update to mark it completed, then start the next step.\n\
@@ -3675,7 +3772,7 @@ pub(crate) fn build_auto_plan_execute_instructions() -> String {
      5. Never stop mid-execution to describe what you are about to do. Use the tool and show the result.\n\
      6. Only pause to ask the user if a tool returns a hard blocking error or a required input is genuinely unknown.\n\
      7. When all steps are completed, provide a single grounded final answer backed by the actual tool results.\n\n\
-     CRITICAL: Creating the plan is step zero. The first real work tool call must happen in the same LLM turn as the plan creation.\n"
+     CRITICAL: When you do create a plan, creating the plan is step zero. The first real work tool call must happen in the same LLM turn as the plan creation.\n"
         .to_string()
 }
 
@@ -7002,12 +7099,19 @@ mod tests {
     async fn run_tool_call_loop_injects_working_state_after_task_plan_creation() {
         let provider = RecordingScriptedProvider::from_text_responses(vec![
             r#"<tool_call>{"name":"task_plan","arguments":{"action":"create","tasks":[{"title":"Inspect rust_kernel"},{"title":"Create plan"},{"title":"Execute plan"}]}}</tool_call>"#,
-            "Plan is active.",
+            r#"<tool_call>{"name":"count_tool","arguments":{"value":"executed"}}</tool_call>"#,
+            "Execution started.",
         ]);
 
-        let tools_registry: Vec<Box<dyn Tool>> = vec![Box::new(
-            crate::tools::task_plan::TaskPlanTool::new(Arc::new(SecurityPolicy::default())),
-        )];
+        let tools_registry: Vec<Box<dyn Tool>> = vec![
+            Box::new(crate::tools::task_plan::TaskPlanTool::new(Arc::new(
+                SecurityPolicy::default(),
+            ))),
+            Box::new(CountingTool::new(
+                "count_tool",
+                Arc::new(AtomicUsize::new(0)),
+            )),
+        ];
 
         let mut history = vec![
             ChatMessage::system("test-system"),
@@ -7036,7 +7140,7 @@ mod tests {
         .await
         .expect("working-state injection flow should complete");
 
-        assert_eq!(result, "Plan is active.");
+        assert_eq!(result, "Execution started.");
         let recorded_requests = provider.recorded_requests();
         assert!(recorded_requests.len() >= 2);
         let second_request = &recorded_requests[1];
@@ -8672,6 +8776,26 @@ Tail"#;
     }
 
     #[test]
+    fn should_auto_plan_current_request_skips_short_direct_requests() {
+        let history = vec![ChatMessage::user("write a file, read it, then delete it")];
+
+        assert!(
+            !should_auto_plan_current_request(&history),
+            "short direct requests should execute without a forced task_plan"
+        );
+    }
+
+    #[test]
+    fn should_auto_plan_current_request_keeps_exhaustive_tool_sweeps() {
+        let history = vec![ChatMessage::user("test all tool calls in the local environment")];
+
+        assert!(
+            should_auto_plan_current_request(&history),
+            "batch tool sweeps should still trigger task_plan"
+        );
+    }
+
+    #[test]
     fn build_task_plan_execution_followup_prompt_includes_next_step_title() {
         let records = vec![
             SuccessfulToolRecord {
@@ -8736,6 +8860,23 @@ Tail"#;
         assert!(prompt.contains("task plan created (2 steps)"));
         assert!(prompt.contains("execute step [2]: Run it"));
         assert!(prompt.contains("do not ask the user"));
+    }
+
+    #[test]
+    fn build_post_plan_create_start_prompt_uses_task_plan_output_when_create_args_are_lossy() {
+        let records = vec![SuccessfulToolRecord {
+            name: "task_plan".into(),
+            arguments: serde_json::json!({
+                "hint": "create",
+            }),
+            output: "Created 2 task(s).\nTasks (0/2 completed):\n- [1] [pending] Write a file\n- [2] [pending] Run it".into(),
+        }];
+
+        let prompt = build_post_plan_create_start_prompt(&records)
+            .expect("task plan output should be enough to recover the plan");
+
+        assert!(prompt.contains("task plan created (2 steps)"));
+        assert!(prompt.contains("Execute step [1]: Write a file"));
     }
 
     #[test]
@@ -8906,6 +9047,23 @@ Tail"#;
         // Empty history → not action-oriented → plan summary should be returned.
         let answer = synthesize_grounded_final_answer(&records, &[])
             .expect("plan-only flow should still synthesize a plan summary");
+        assert!(answer.starts_with("Task plan created with 2 steps:"));
+        assert!(answer.contains("Step A"));
+        assert!(answer.contains("Step B"));
+    }
+
+    #[test]
+    fn synthesize_grounded_final_answer_plan_only_uses_task_plan_output_when_args_are_lossy() {
+        let records = vec![SuccessfulToolRecord {
+            name: "task_plan".into(),
+            arguments: serde_json::json!({
+                "hint": "create",
+            }),
+            output: "Created 2 task(s).\nTasks (0/2 completed):\n- [1] [pending] Step A\n- [2] [pending] Step B".into(),
+        }];
+
+        let answer = synthesize_grounded_final_answer(&records, &[])
+            .expect("plan summary should be recovered from task_plan output");
         assert!(answer.starts_with("Task plan created with 2 steps:"));
         assert!(answer.contains("Step A"));
         assert!(answer.contains("Step B"));

@@ -77,6 +77,21 @@ impl TaskPlanTool {
             })
     }
 
+    fn render_task_list(tasks: &[TaskItem]) -> String {
+        let completed = tasks
+            .iter()
+            .filter(|task| task.status == TaskStatus::Completed)
+            .count();
+        let total = tasks.len();
+
+        let mut lines = vec![format!("Tasks ({completed}/{total} completed):")];
+        for task in tasks {
+            lines.push(format!("- [{}] [{}] {}", task.id, task.status, task.title));
+        }
+
+        lines.join("\n")
+    }
+
     fn handle_create(&self, tasks_val: &serde_json::Value) -> ToolResult {
         let arr = match tasks_val.as_array() {
             Some(a) if !a.is_empty() => a,
@@ -117,9 +132,15 @@ impl TaskPlanTool {
         *self.tasks.write().unwrap() = items;
         *self.next_id.write().unwrap() = id;
 
+        let tasks = self.tasks.read().unwrap();
+        let output = format!(
+            "Created {count} task(s).\n{}",
+            Self::render_task_list(&tasks)
+        );
+
         ToolResult {
             success: true,
-            output: format!("Created {count} task(s)."),
+            output,
             error: None,
         }
     }
@@ -192,20 +213,9 @@ impl TaskPlanTool {
             };
         }
 
-        let completed = tasks
-            .iter()
-            .filter(|t| t.status == TaskStatus::Completed)
-            .count();
-        let total = tasks.len();
-
-        let mut lines = vec![format!("Tasks ({completed}/{total} completed):")];
-        for t in tasks.iter() {
-            lines.push(format!("- [{}] [{}] {}", t.id, t.status, t.title));
-        }
-
         ToolResult {
             success: true,
-            output: lines.join("\n"),
+            output: Self::render_task_list(&tasks),
             error: None,
         }
     }
@@ -256,7 +266,17 @@ impl TaskPlanTool {
             .and_then(|v| v.as_str())
             .map(str::trim)
             .filter(|t| !t.is_empty())?;
-        Some(json!({ "title": title }))
+        let mut normalized = serde_json::Map::from_iter([(
+            "title".to_string(),
+            serde_json::Value::String(title.to_string()),
+        )]);
+        if let Some(status) = obj.get("status").and_then(|value| value.as_str()) {
+            normalized.insert(
+                "status".to_string(),
+                serde_json::Value::String(status.to_string()),
+            );
+        }
+        Some(serde_json::Value::Object(normalized))
     }
 
     fn normalize_create_tasks(args: &serde_json::Value) -> serde_json::Value {
@@ -448,6 +468,9 @@ mod tests {
             .unwrap();
         assert!(r.success);
         assert!(r.output.contains("3 task(s)"));
+        assert!(r.output.contains("Tasks (1/3 completed):"));
+        assert!(r.output.contains("[1] [pending] step one"));
+        assert!(r.output.contains("[3] [completed] step three"));
 
         let r = tool.execute(json!({ "action": "list" })).await.unwrap();
         assert!(r.success);
