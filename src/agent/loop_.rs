@@ -234,7 +234,17 @@ static SIDE_EFFECT_ACTION_OBJECT_REGEX: LazyLock<Regex> = LazyLock::new(|| {
 
 static DEFERRED_TOOL_ACTION_CUE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?ix)\b(i(?:'ll|\s+will)|let\s+me|now\s+(?:executing|running|using))\b.{0,120}\b(call|use|run|execute|search|read|write)\b.{0,120}\b(tool|file_read|file_write|file_edit|web_search_tool|shell|task_plan|http_request|glob_search|content_search)\b",
+        r"(?ix)
+        # Pattern 1: subject + modal + action + tool  (I'll call task_plan, let me use shell, ...)
+        \b(i(?:'ll|\s+will)|let\s+me|now\s+(?:executing|running|using)|we\s+(?:need\s+to|should|must|will)|
+           (?:need|should|must)\s+(?:to\s+)?(?:now\s+)?(?:output|emit|send|produce|generate))
+        \b.{0,120}
+        \b(call|use|run|execute|search|read|write|output|emit)\b.{0,120}
+        \b(tool|tool\s+call|function\s+call|file_read|file_write|file_edit|web_search_tool|shell|task_plan|http_request|glob_search|content_search)\b
+        |
+        # Pattern 2: direct reference to a specific tool call being needed/required
+        \b(?:output|emit|send|produce|generate)\s+a\s+(?:tool\s+call|function\s+call)\b
+        ",
     )
     .unwrap()
 });

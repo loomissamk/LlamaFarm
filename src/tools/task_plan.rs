@@ -243,28 +243,37 @@ impl TaskPlanTool {
         }
     }
 
-    fn normalize_create_tasks(args: &serde_json::Value) -> serde_json::Value {
-        if let Some(tasks) = args.get("tasks") {
-            return tasks.clone();
-        }
+    fn normalize_task_item(obj: &serde_json::Map<String, serde_json::Value>) -> Option<serde_json::Value> {
+        // Accept title from any commonly-used field name so models that emit
+        // {task_id, description}, {name, ...}, {step, ...}, etc. all work.
+        let title = obj
+            .get("title")
+            .or_else(|| obj.get("description"))
+            .or_else(|| obj.get("name"))
+            .or_else(|| obj.get("task_name"))
+            .or_else(|| obj.get("step"))
+            .or_else(|| obj.get("command"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|t| !t.is_empty())?;
+        Some(json!({ "title": title }))
+    }
 
-        let Some(steps) = args.get("steps").and_then(|v| v.as_array()) else {
+    fn normalize_create_tasks(args: &serde_json::Value) -> serde_json::Value {
+        // Try `tasks` first, then `steps` as a fallback alias.
+        let items = args
+            .get("tasks")
+            .or_else(|| args.get("steps"))
+            .and_then(|v| v.as_array());
+
+        let Some(items) = items else {
             return json!([]);
         };
 
-        let tasks = steps
+        let tasks = items
             .iter()
-            .filter_map(|step| {
-                let step_obj = step.as_object()?;
-                let title = step_obj
-                    .get("title")
-                    .or_else(|| step_obj.get("description"))
-                    .or_else(|| step_obj.get("name"))
-                    .or_else(|| step_obj.get("command"))
-                    .and_then(|v| v.as_str())
-                    .map(str::trim)
-                    .filter(|title| !title.is_empty())?;
-                Some(json!({ "title": title }))
+            .filter_map(|item| {
+                item.as_object().and_then(Self::normalize_task_item)
             })
             .collect::<Vec<_>>();
 
@@ -446,6 +455,30 @@ mod tests {
         assert!(r.output.contains("[1] [pending] step one"));
         assert!(r.output.contains("[2] [pending] step two"));
         assert!(r.output.contains("[3] [completed] step three"));
+    }
+
+    #[tokio::test]
+    async fn create_normalizes_task_id_description_schema() {
+        // Regression: models sometimes emit {task_id, description} instead of {title}.
+        // normalize_task_item must extract the title from description in that case.
+        let tool = default_tool();
+
+        let r = tool
+            .execute(json!({
+                "action": "create",
+                "tasks": [
+                    { "task_id": "shell_test", "description": "Run a shell command" },
+                    { "task_id": "file_test",  "description": "Write a test file" }
+                ]
+            }))
+            .await
+            .unwrap();
+        assert!(r.success, "failed: {}", r.output);
+        assert!(r.output.contains("2 task(s)"), "unexpected output: {}", r.output);
+
+        let r = tool.execute(json!({ "action": "list" })).await.unwrap();
+        assert!(r.output.contains("Run a shell command"));
+        assert!(r.output.contains("Write a test file"));
     }
 
     #[tokio::test]
