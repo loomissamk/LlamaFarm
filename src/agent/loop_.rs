@@ -1036,17 +1036,23 @@ fn task_plan_snapshot(records: &[SuccessfulToolRecord]) -> Option<TaskPlanSnapsh
         match action {
             "create" => {
                 items.clear();
-                if let Some(tasks) = record
+                let raw_tasks = record
                     .arguments
                     .get("tasks")
-                    .and_then(|value| value.as_array())
-                {
+                    .or_else(|| record.arguments.get("steps"))
+                    .and_then(|value| value.as_array());
+                if let Some(tasks) = raw_tasks {
                     for (idx, task) in tasks.iter().enumerate() {
-                        let title = task
-                            .get("title")
-                            .and_then(|value| value.as_str())
-                            .map(str::trim)
-                            .filter(|title| !title.is_empty())
+                        // Accept title/description/name/task_name/step/command — same
+                        // normalisation used by the task_plan tool's normalize_task_item.
+                        let title = ["title", "description", "name", "task_name", "step", "command"]
+                            .iter()
+                            .find_map(|&key| {
+                                task.get(key)
+                                    .and_then(|value| value.as_str())
+                                    .map(str::trim)
+                                    .filter(|t| !t.is_empty())
+                            })
                             .unwrap_or("Untitled task");
                         let status = task
                             .get("status")
@@ -1267,14 +1273,25 @@ fn build_post_plan_create_start_prompt(records: &[SuccessfulToolRecord]) -> Opti
         .iter()
         .find(|item| item.status != "completed")?;
 
-    Some(format!(
+    let mut prompt = format!(
         "Internal continuation: task plan created ({total} steps). \
-         Now immediately execute step [{id}]: {title}. \
-         Call the appropriate tool right now — do not summarize, do not ask the user, just execute.",
+         Begin execution NOW — do not summarize, do not describe what you will do, just call tools.\n\
+         Full plan:\n",
         total = snapshot.items.len(),
+    );
+    for item in snapshot.items.iter().take(20) {
+        prompt.push_str(&format!("  [{}] [{}] {}\n", item.id, item.status, item.title));
+    }
+    if snapshot.items.len() > 20 {
+        prompt.push_str(&format!("  ... ({} more steps)\n", snapshot.items.len() - 20));
+    }
+    prompt.push_str(&format!(
+        "Execute step [{id}]: {title} — call the appropriate tool right now.",
         id = next.id,
         title = next.title,
-    ))
+    ));
+
+    Some(prompt)
 }
 
 fn build_task_plan_execution_followup_prompt(records: &[SuccessfulToolRecord]) -> Option<String> {
@@ -2103,6 +2120,9 @@ pub(crate) async fn run_tool_call_loop(
     let mut tool_result_grounding_retry_used = false;
     let mut missing_tool_call_retry_prompt: Option<String> = None;
     let mut post_tool_execution_prompt: Option<String> = None;
+    // True for the iteration immediately following a plan-create continuation injection.
+    // Lets us detect when the model responds with a plan-summary text instead of calling tools.
+    let mut pending_post_plan_create_retry = false;
     let mut successful_tool_execution_seen = false;
     // Rolling window of previous no-tool-call response texts for detecting repeated intent.
     let mut prior_no_tool_response_texts: Vec<String> = Vec::new();
@@ -2138,7 +2158,13 @@ pub(crate) async fn run_tool_call_loop(
             history.push(ChatMessage::user(retry_prompt));
         }
         if let Some(continuation_prompt) = post_tool_execution_prompt.take() {
+            // Track whether this is a plan-create start prompt so we can detect
+            // when the model responds with plan-summary text instead of tool calls.
+            pending_post_plan_create_retry =
+                continuation_prompt.contains("Begin execution NOW");
             history.push(ChatMessage::user(continuation_prompt));
+        } else {
+            pending_post_plan_create_retry = false;
         }
 
         let image_marker_count = multimodal::count_image_markers(history);
@@ -2735,6 +2761,42 @@ pub(crate) async fn run_tool_call_loop(
                     let _ = tx
                         .send(format!(
                             "{DRAFT_PROGRESS_SENTINEL}\u{21bb} Retrying: grounding final answer in verified tool results\n"
+                        ))
+                        .await;
+                }
+                continue;
+            }
+
+            // If the model responded with text instead of tool calls right after a
+            // plan-create start prompt, force one retry with a strong execute directive.
+            if pending_post_plan_create_retry
+                && !missing_tool_call_retry_used
+                && iteration + 1 < max_iterations
+            {
+                pending_post_plan_create_retry = false;
+                missing_tool_call_retry_used = true;
+                retry_count += 1;
+                missing_tool_call_retry_prompt = Some(build_missing_tool_call_retry_prompt(history));
+                runtime_trace::record_event(
+                    "post_plan_create_no_tool_call_retry",
+                    Some(channel_name),
+                    Some(provider_name),
+                    Some(model),
+                    Some(&turn_id),
+                    Some(false),
+                    Some("model described plan instead of executing; retrying with execute directive"),
+                    serde_json::json!({
+                        "iteration": iteration + 1,
+                        "response_excerpt": truncate_with_ellipsis(
+                            &scrub_credentials(&display_text),
+                            240
+                        ),
+                    }),
+                );
+                if let Some(ref tx) = on_delta {
+                    let _ = tx
+                        .send(format!(
+                            "{DRAFT_PROGRESS_SENTINEL}\u{21bb} Retrying: plan created, now executing\n"
                         ))
                         .await;
                 }
