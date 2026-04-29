@@ -50,6 +50,8 @@ impl Tool for CronRunsTool {
         })
     }
 
+    fn is_read_only(&self) -> bool { true }
+
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {
         if !self.config.cron.enabled {
             return Ok(ToolResult {

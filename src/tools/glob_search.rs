@@ -42,6 +42,8 @@ impl Tool for GlobSearchTool {
         })
     }
 
+    fn is_read_only(&self) -> bool { true }
+
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {
         let pattern = args
             .get("pattern")

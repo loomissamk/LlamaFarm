@@ -59,6 +59,8 @@ impl Tool for PdfReadTool {
         })
     }
 
+    fn is_read_only(&self) -> bool { true }
+
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {
         let path = args
             .get("path")

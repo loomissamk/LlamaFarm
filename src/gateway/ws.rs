@@ -555,7 +555,7 @@ fn build_restored_ws_chat_history(history: &[ChatMessage]) -> Vec<ChatMessage> {
         return normalized;
     }
 
-    let Some(resume_context) = build_ws_resume_context(&normalized) else {
+    let Some(resume_context) = build_ws_resume_context(history) else {
         return normalized;
     };
 

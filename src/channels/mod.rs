@@ -3108,7 +3108,7 @@ semantic_match={:.2} (threshold {:.2}), category={}.",
     append_sender_turn(
         ctx.as_ref(),
         &history_key,
-        ChatMessage::user(&timestamped_content),
+        ChatMessage::user(&msg.content),
     );
 
     // Build history from per-sender conversation cache.
@@ -3123,12 +3123,23 @@ semantic_match={:.2} (threshold {:.2}), category={}.",
 
     // Only enrich with memory context when there is no prior conversation
     // history. Follow-up turns already include context from previous messages.
-    if !had_prior_history {
-        let memory_context =
-            build_memory_context(ctx.memory.as_ref(), &msg.content, ctx.min_relevance_score).await;
-        if let Some(last_turn) = prior_turns.last_mut() {
-            if last_turn.role == "user" && !memory_context.is_empty() {
-                last_turn.content = format!("{memory_context}{timestamped_content}");
+    if let Some(last_turn) = prior_turns.last_mut() {
+        if last_turn.role == "user" {
+            if let Some(prefix) = last_turn.content.strip_suffix(&msg.content) {
+                last_turn.content = format!("{prefix}{timestamped_content}");
+            } else {
+                last_turn.content = timestamped_content.clone();
+            }
+            if !had_prior_history {
+                let memory_context = build_memory_context(
+                    ctx.memory.as_ref(),
+                    &msg.content,
+                    ctx.min_relevance_score,
+                )
+                .await;
+                if !memory_context.is_empty() {
+                    last_turn.content = format!("{memory_context}{timestamped_content}");
+                }
             }
         }
     }
@@ -3680,7 +3691,7 @@ semantic_match={:.2} (threshold {:.2}), category={}.",
                     .downcast_ref::<providers::ProviderCapabilityError>()
                     .is_some_and(|capability| capability.capability.eq_ignore_ascii_case("vision"));
                 let rolled_back = should_rollback_user_turn
-                    && rollback_orphan_user_turn(ctx.as_ref(), &history_key, &timestamped_content);
+                    && rollback_orphan_user_turn(ctx.as_ref(), &history_key, &msg.content);
 
                 if !rolled_back {
                     // Close the orphan user turn so subsequent messages don't

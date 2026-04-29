@@ -97,6 +97,8 @@ impl Tool for ContentSearchTool {
         })
     }
 
+    fn is_read_only(&self) -> bool { true }
+
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {
         // --- Parse parameters ---
         let pattern = args

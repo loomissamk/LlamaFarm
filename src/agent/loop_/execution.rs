@@ -17,6 +17,34 @@ fn active_cache() -> Option<Arc<ToolResultCache>> {
     TOOL_CACHE.try_with(|c| c.clone()).ok().flatten()
 }
 
+/// Saves `output` to a temp file and returns a context-friendly summary:
+/// the first `preview_bytes` of content plus a path the model can read_file.
+/// Falls back to hard truncation if the disk write fails.
+fn persist_large_output(tool_name: &str, output: &str, max_bytes: usize) -> String {
+    let tmp_dir = std::env::temp_dir().join("llamafarm-tool-output");
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let filename = format!("{}-{}.txt", tool_name, uuid::Uuid::new_v4());
+    let path = tmp_dir.join(&filename);
+
+    let preview_end = crate::util::floor_utf8_char_boundary(output, 2048.min(max_bytes / 4));
+    let preview = &output[..preview_end];
+
+    if std::fs::write(&path, output.as_bytes()).is_ok() {
+        format!(
+            "{preview}\n\n[Output too large for context ({total} bytes). \
+Full output saved to {path_display}. Use file_read to access the complete output.]",
+            total = output.len(),
+            path_display = path.display()
+        )
+    } else {
+        let cutoff = crate::util::floor_utf8_char_boundary(output, max_bytes);
+        format!(
+            "{}\n\n[Output truncated at {max_bytes} bytes]",
+            &output[..cutoff]
+        )
+    }
+}
+
 async fn execute_one_tool(
     call_name: &str,
     call_arguments: serde_json::Value,
@@ -84,13 +112,26 @@ async fn execute_one_tool(
                 duration,
                 success: r.success,
             });
+
             if r.success {
-                // Populate cache for read-only tools.
-                if let Some(cache) = active_cache() {
-                    cache.set(call_name, &call_arguments, &r);
+                // Only cache results from tools that declare themselves read-only.
+                // Caching write-tool results risks replaying stale side-effect output.
+                if tool.is_read_only() {
+                    if let Some(cache) = active_cache() {
+                        cache.set(call_name, &call_arguments, &r);
+                    }
                 }
+
+                // Large outputs are persisted to disk; the model gets a preview + path
+                // it can access via file_read rather than flooding its context window.
+                let output = if r.output.len() > tool.max_output_bytes() {
+                    persist_large_output(call_name, &r.output, tool.max_output_bytes())
+                } else {
+                    r.output
+                };
+
                 Ok(ToolExecutionOutcome {
-                    output: scrub_credentials(&r.output),
+                    output: scrub_credentials(&output),
                     success: true,
                     error_reason: None,
                     duration,
@@ -130,8 +171,12 @@ pub(super) struct ToolExecutionOutcome {
     pub(super) duration: Duration,
 }
 
+/// Returns true only when every tool in the batch declares itself concurrency-safe
+/// (i.e. read-only). Write tools always execute sequentially to prevent races.
+/// Tools that require approval also force sequential execution for consistent prompting.
 pub(super) fn should_execute_tools_in_parallel(
     tool_calls: &[ParsedToolCall],
+    tools_registry: &[Box<dyn Tool>],
     approval: Option<&ApprovalManager>,
 ) -> bool {
     if tool_calls.len() <= 1 {
@@ -140,13 +185,15 @@ pub(super) fn should_execute_tools_in_parallel(
 
     if let Some(mgr) = approval {
         if tool_calls.iter().any(|call| mgr.needs_approval(&call.name)) {
-            // Approval-gated calls must keep sequential handling so the caller can
-            // enforce CLI prompt/deny policy consistently.
             return false;
         }
     }
 
-    true
+    // Parallel only when every tool in this batch is concurrency-safe.
+    // Unknown tools (not in registry) are treated as unsafe.
+    tool_calls.iter().all(|call| {
+        find_tool(tools_registry, &call.name).is_some_and(|t| t.is_concurrency_safe())
+    })
 }
 
 pub(super) async fn execute_tools_parallel(

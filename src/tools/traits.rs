@@ -29,6 +29,26 @@ pub trait Tool: Send + Sync {
     /// JSON schema for parameters
     fn parameters_schema(&self) -> serde_json::Value;
 
+    /// True if this tool never mutates state.
+    /// Enables result caching and concurrent execution with other read-only tools.
+    /// Conservative default: false (assume write).
+    fn is_read_only(&self) -> bool {
+        false
+    }
+
+    /// True if this tool can safely run concurrently with other concurrency-safe tools.
+    /// Defaults to is_read_only() — write tools always serialize.
+    fn is_concurrency_safe(&self) -> bool {
+        self.is_read_only()
+    }
+
+    /// Output size threshold in bytes. Outputs larger than this are persisted to a
+    /// temp file and the model receives a preview + path instead of the raw blob.
+    /// Use usize::MAX to disable persistence (e.g. file_read avoids a circular dep).
+    fn max_output_bytes(&self) -> usize {
+        100 * 1024 // 100 KB
+    }
+
     /// Execute the tool with given arguments
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult>;
 
@@ -80,6 +100,19 @@ mod tests {
         }
     }
 
+    struct ReadOnlyTool;
+
+    #[async_trait]
+    impl Tool for ReadOnlyTool {
+        fn name(&self) -> &str { "ro_tool" }
+        fn description(&self) -> &str { "read-only stub" }
+        fn parameters_schema(&self) -> serde_json::Value { serde_json::json!({}) }
+        fn is_read_only(&self) -> bool { true }
+        async fn execute(&self, _args: serde_json::Value) -> anyhow::Result<ToolResult> {
+            Ok(ToolResult { success: true, output: String::new(), error: None })
+        }
+    }
+
     #[test]
     fn spec_uses_tool_metadata_and_schema() {
         let tool = DummyTool;
@@ -117,5 +150,20 @@ mod tests {
 
         assert!(!parsed.success);
         assert_eq!(parsed.error.as_deref(), Some("boom"));
+    }
+
+    #[test]
+    fn write_tool_defaults_not_read_only_not_concurrency_safe() {
+        let tool = DummyTool;
+        assert!(!tool.is_read_only());
+        assert!(!tool.is_concurrency_safe());
+        assert_eq!(tool.max_output_bytes(), 100 * 1024);
+    }
+
+    #[test]
+    fn read_only_tool_is_also_concurrency_safe() {
+        let tool = ReadOnlyTool;
+        assert!(tool.is_read_only());
+        assert!(tool.is_concurrency_safe());
     }
 }

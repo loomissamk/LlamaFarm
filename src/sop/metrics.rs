@@ -637,6 +637,7 @@ mod tests {
         total_steps: u32,
         step_results: Vec<SopStepResult>,
     ) -> SopRun {
+        let now = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
         SopRun {
             run_id: run_id.into(),
             sop_name: sop_name.into(),
@@ -644,20 +645,21 @@ mod tests {
             status,
             current_step: total_steps,
             total_steps,
-            started_at: "2026-02-19T12:00:00Z".into(),
-            completed_at: Some("2026-02-19T12:05:00Z".into()),
+            started_at: now.clone(),
+            completed_at: Some(now),
             step_results,
             waiting_since: None,
         }
     }
 
     fn make_step(number: u32, status: SopStepStatus) -> SopStepResult {
+        let now = Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
         SopStepResult {
             step_number: number,
             status,
             output: format!("Step {number}"),
-            started_at: "2026-02-19T12:00:00Z".into(),
-            completed_at: Some("2026-02-19T12:01:00Z".into()),
+            started_at: now.clone(),
+            completed_at: Some(now),
         }
     }
 

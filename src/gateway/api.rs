@@ -1371,6 +1371,10 @@ fn apply_integration_credentials_update(
     }
 
     let mut updated = config.clone();
+    let switching_to_ollama = !config
+        .default_provider
+        .as_deref()
+        .is_some_and(|provider| provider.eq_ignore_ascii_case(OLLAMA_INTEGRATION_ID));
 
     for (key, value) in fields {
         let trimmed = value.trim();
@@ -1414,7 +1418,12 @@ fn apply_integration_credentials_update(
     }
 
     updated.default_provider = Some(OLLAMA_INTEGRATION_ID.to_string());
-    if !fields.contains_key("default_model") && !has_non_empty(updated.default_model.as_deref()) {
+    if !fields.contains_key("api_url") {
+        updated.api_url = None;
+    }
+    if (!fields.contains_key("default_model") && switching_to_ollama)
+        || !has_non_empty(updated.default_model.as_deref())
+    {
         updated.default_model = Some(OLLAMA_FALLBACK_MODELS[0].to_string());
     }
 

@@ -930,7 +930,10 @@ fn is_planning_only_request(text: &str) -> bool {
     let asks_for_plan = lowered.contains("task plan")
         || lowered.contains("implementation plan")
         || lowered.contains("create a plan")
+        || lowered.contains("create the plan")
+        || lowered.contains("create plan")
         || lowered.contains("make a plan")
+        || lowered.contains("make the plan")
         || lowered.contains("give me a plan");
     let asks_for_execution = lowered.contains("execute")
         || lowered.contains("run it")
@@ -1373,7 +1376,8 @@ fn build_post_plan_create_start_prompt(records: &[SuccessfulToolRecord]) -> Opti
 
     let mut prompt = format!(
         "Internal continuation: task plan created ({total} steps). \
-         Begin execution NOW — do not summarize, do not describe what you will do, just call tools.\n\
+         Begin execution NOW — do not summarize, do not describe what you will do, just call tools. \
+         do not ask the user what to do next.\n\
          Full plan:\n",
         total = snapshot.items.len(),
     );
@@ -1729,7 +1733,11 @@ fn synthesize_grounded_final_answer(
         if is_create && !has_later_execution {
             // For action-oriented requests, do not return a terminal "plan created" answer —
             // the orchestration loop must continue into execution, not stop here.
-            if should_auto_plan_current_request(history) {
+            // Use a broader check than should_auto_plan_current_request (which requires 4+
+            // steps): any history with a non-planning-only request suppresses the summary.
+            let has_action_history = latest_external_user_request(history)
+                .is_some_and(|req| !is_planning_only_request(req));
+            if should_auto_plan_current_request(history) || has_action_history {
                 return None;
             }
             if let Some(snapshot) = task_plan_snapshot(&records[..=idx]) {
@@ -2755,6 +2763,31 @@ pub(crate) async fn run_tool_call_loop(
                         )
                         .await;
                     }
+                    if completion_claim_signal {
+                        runtime_trace::record_event(
+                            "tool_call_completion_claim_accepted",
+                            Some(channel_name),
+                            Some(provider_name),
+                            Some(model),
+                            Some(&turn_id),
+                            Some(true),
+                            Some("tool succeeded; accepting completion claim text without another retry"),
+                            serde_json::json!({
+                                "iteration": iteration + 1,
+                                "retry_count": retry_count,
+                                "text": scrub_credentials(&display_text),
+                            }),
+                        );
+                        return return_final_response(
+                            history,
+                            display_text.clone(),
+                            on_delta.as_ref(),
+                            cancellation_token.as_ref(),
+                            None,
+                            false,
+                        )
+                        .await;
+                    }
                 }
 
                 let failed_tool_followthrough = !successful_tool_execution_seen
@@ -3022,7 +3055,8 @@ pub(crate) async fn run_tool_call_loop(
         let mut ordered_results: Vec<Option<(String, Option<String>, ToolExecutionOutcome)>> =
             (0..tool_calls.len()).map(|_| None).collect();
         let allow_parallel_execution =
-            parallel_tools_enabled && should_execute_tools_in_parallel(&tool_calls, approval);
+            parallel_tools_enabled
+                && should_execute_tools_in_parallel(&tool_calls, tools_registry, approval);
         let mut executable_indices: Vec<usize> = Vec::new();
         let mut executable_calls: Vec<ParsedToolCall> = Vec::new();
         let mut duplicate_tool_call_count = 0usize;
@@ -5374,7 +5408,7 @@ mod tests {
             tool_call_id: None,
         }];
 
-        assert!(!should_execute_tools_in_parallel(&calls, None));
+        assert!(!should_execute_tools_in_parallel(&calls, &[], None));
     }
 
     #[test]
@@ -5396,12 +5430,14 @@ mod tests {
 
         assert!(!should_execute_tools_in_parallel(
             &calls,
+            &[],
             Some(&approval_mgr)
         ));
     }
 
     #[test]
-    fn should_execute_tools_in_parallel_returns_true_when_cli_has_no_interactive_approvals() {
+    fn should_execute_tools_in_parallel_returns_false_for_write_tools() {
+        // Write tools (shell, http_request) must never run in parallel even without approval.
         let calls = vec![
             ParsedToolCall {
                 name: "shell".to_string(),
@@ -5420,8 +5456,45 @@ mod tests {
         };
         let approval_mgr = ApprovalManager::from_config(&approval_cfg);
 
+        // No tools in registry → both unknown → not concurrency-safe → false.
+        assert!(!should_execute_tools_in_parallel(
+            &calls,
+            &[],
+            Some(&approval_mgr)
+        ));
+    }
+
+    #[test]
+    fn should_execute_tools_in_parallel_returns_true_for_read_only_tools() {
+        use crate::tools::{FileReadTool, GlobSearchTool};
+        use crate::security::SecurityPolicy;
+        use std::sync::Arc;
+        let sec = Arc::new(SecurityPolicy::default());
+        let registry: Vec<Box<dyn crate::tools::Tool>> = vec![
+            Box::new(FileReadTool::new(sec.clone())),
+            Box::new(GlobSearchTool::new(sec.clone())),
+        ];
+        let calls = vec![
+            ParsedToolCall {
+                name: "file_read".to_string(),
+                arguments: serde_json::json!({"path": "a.txt"}),
+                tool_call_id: None,
+            },
+            ParsedToolCall {
+                name: "glob_search".to_string(),
+                arguments: serde_json::json!({"pattern": "**/*.rs"}),
+                tool_call_id: None,
+            },
+        ];
+        let approval_cfg = crate::config::AutonomyConfig {
+            level: crate::security::AutonomyLevel::Full,
+            ..crate::config::AutonomyConfig::default()
+        };
+        let approval_mgr = ApprovalManager::from_config(&approval_cfg);
+
         assert!(should_execute_tools_in_parallel(
             &calls,
+            &registry,
             Some(&approval_mgr)
         ));
     }
@@ -8858,7 +8931,7 @@ Tail"#;
             .expect("task plan should have an incomplete step");
 
         assert!(prompt.contains("task plan created (2 steps)"));
-        assert!(prompt.contains("execute step [2]: Run it"));
+        assert!(prompt.contains("Execute step [2]: Run it"));
         assert!(prompt.contains("do not ask the user"));
     }
 

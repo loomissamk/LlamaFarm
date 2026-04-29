@@ -1764,14 +1764,9 @@ impl SecurityPolicy {
             return Err(reason);
         }
 
-        if !self.is_command_allowed(&policy_command) {
-            return Err(format!("Command not allowed by security policy: {command}"));
-        }
-
-        if let Some(path) = self.forbidden_path_argument(&policy_command) {
-            return Err(format!("Path blocked by security policy: {path}"));
-        }
-
+        // Risk gate runs before allowlist so high-risk commands produce a
+        // "high-risk" error rather than a generic "not allowed" error even when
+        // is_args_safe also rejects the command (e.g. `rm -rf` flags).
         let risk = self.command_risk_level(&policy_command);
 
         if risk == CommandRiskLevel::High {
@@ -1784,6 +1779,14 @@ impl SecurityPolicy {
                         .into(),
                 );
             }
+        }
+
+        if !self.is_command_allowed(&policy_command) {
+            return Err(format!("Command not allowed by security policy: {command}"));
+        }
+
+        if let Some(path) = self.forbidden_path_argument(&policy_command) {
+            return Err(format!("Path blocked by security policy: {path}"));
         }
 
         if risk == CommandRiskLevel::Medium
@@ -2032,7 +2035,9 @@ impl SecurityPolicy {
                 .workspace_dir
                 .canonicalize()
                 .unwrap_or_else(|_| self.workspace_dir.clone());
-            path_match_depth(path, &workspace_root)
+            // +1 so the configured workspace_dir beats a forbidden_path at the
+            // same prefix depth (e.g. workspace=/tmp vs. forbidden=/tmp).
+            path_match_depth(path, &workspace_root).map(|d| d + 1)
         } else {
             None
         };

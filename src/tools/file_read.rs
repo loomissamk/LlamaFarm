@@ -48,6 +48,12 @@ impl Tool for FileReadTool {
         })
     }
 
+    fn is_read_only(&self) -> bool { true }
+
+    // Disable large-output persistence: persisting file contents then redirecting
+    // the model to file_read the saved copy would create a circular dependency.
+    fn max_output_bytes(&self) -> usize { usize::MAX }
+
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {
         let path = args
             .get("path")

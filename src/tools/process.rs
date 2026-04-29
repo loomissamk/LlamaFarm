@@ -173,8 +173,17 @@ impl ProcessTool {
             });
         }
 
-        let working_dir = execution_plan.cwd.to_string_lossy().to_string();
-        if !self.security.is_path_allowed(&working_dir) {
+        let working_dir_allowed = if execution_plan.cwd.is_absolute() {
+            let resolved = execution_plan
+                .cwd
+                .canonicalize()
+                .unwrap_or_else(|_| execution_plan.cwd.clone());
+            self.security.is_resolved_path_allowed(&resolved)
+        } else {
+            self.security
+                .is_path_allowed(&execution_plan.cwd.to_string_lossy())
+        };
+        if !working_dir_allowed {
             return Ok(ToolResult {
                 success: false,
                 output: String::new(),
