@@ -939,7 +939,18 @@ fn is_planning_only_request(text: &str) -> bool {
         || lowered.contains("run it")
         || lowered.contains("do it")
         || lowered.contains("carry out")
-        || lowered.contains("implement");
+        || lowered.contains("implement")
+        || lowered.contains("complete the plan")
+        || lowered.contains("complete plan")
+        || lowered.contains("complete it")
+        || lowered.contains("then complete")
+        || lowered.contains("then continue")
+        || lowered.contains("continue after planning")
+        || lowered.contains("after planning")
+        || lowered.contains("end-to-end")
+        || lowered.contains("using real tools")
+        || lowered.contains("do not stop after planning")
+        || lowered.contains("don't stop after planning");
 
     lowered.contains("only create the plan")
         || lowered.contains("only make a plan")
@@ -974,6 +985,7 @@ fn has_high_value_task_plan_signal(text: &str) -> bool {
                 |track\s+progress
                 |checklist
                 |task\s+plan
+                |task_plan
                 |create\s+a\s+plan
                 |make\s+a\s+plan
             )\b
@@ -8869,6 +8881,18 @@ Tail"#;
     }
 
     #[test]
+    fn should_auto_plan_current_request_keeps_plan_then_execute_requests() {
+        let history = vec![ChatMessage::user(
+            "Use task_plan first because this request is multi-step. Then complete the plan end-to-end using real tools: create a directory named rust_kernel in the workspace, run pwd and ls -d rust_kernel to verify it exists, delete the directory, and answer with the verification output plus whether cleanup succeeded. Do not stop after planning.",
+        )];
+
+        assert!(
+            should_auto_plan_current_request(&history),
+            "plan-first prompts that explicitly require execution must not be treated as planning-only"
+        );
+    }
+
+    #[test]
     fn build_task_plan_execution_followup_prompt_includes_next_step_title() {
         let records = vec![
             SuccessfulToolRecord {
@@ -9168,6 +9192,34 @@ Tail"#;
         assert!(
             answer.is_none(),
             "action-oriented plan-create should return None so execution continues, got: {answer:?}"
+        );
+    }
+
+    #[test]
+    fn synthesize_grounded_final_answer_plan_first_then_execute_request_suppresses_plan_only_answer(
+    ) {
+        let records = vec![SuccessfulToolRecord {
+            name: "task_plan".into(),
+            arguments: serde_json::json!({
+                "action": "create",
+                "tasks": [
+                    {"title": "Create a directory named rust_kernel in the workspace"},
+                    {"title": "Run pwd and ls -d rust_kernel to verify it exists"},
+                    {"title": "Delete the rust_kernel directory"},
+                    {"title": "Answer with the verification output plus whether cleanup succeeded"},
+                ]
+            }),
+            output: "Task plan created.".into(),
+        }];
+
+        let history = vec![ChatMessage::user(
+            "Use task_plan first because this request is multi-step. Then complete the plan end-to-end using real tools: create a directory named rust_kernel in the workspace, run pwd and ls -d rust_kernel to verify it exists, delete the directory, and answer with the verification output plus whether cleanup succeeded. Do not stop after planning.",
+        )];
+
+        let answer = synthesize_grounded_final_answer(&records, &history);
+        assert!(
+            answer.is_none(),
+            "plan-first execution requests should keep the loop running, got: {answer:?}"
         );
     }
 
