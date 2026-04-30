@@ -852,6 +852,17 @@ fn looks_like_task_plan_followup_question(text: &str, records: &[SuccessfulToolR
     }
 
     [
+        "the active task plan was created",
+        "active task plan was created",
+        "i don't have the plan_id",
+        "i do not have the plan_id",
+        "could you provide the plan_id",
+        "could you provide that plan_id",
+        "provide the plan_id",
+        "provide that plan_id",
+        "what is the plan_id",
+        "what's the plan_id",
+        "plan id",
         "would you like me to",
         "what would you like to do next",
         "what would you like me to do next",
@@ -2728,10 +2739,25 @@ pub(crate) async fn run_tool_call_loop(
                 looks_like_deferred_tool_action_without_call(&display_text);
             let tool_unavailable_signal =
                 looks_like_tool_unavailability_claim(&display_text, &tool_specs);
+            let action_oriented_request = latest_external_user_request(history)
+                .is_some_and(|request| !is_planning_only_request(request));
+            let task_plan_followup_requires_execution = successful_tool_execution_seen
+                && action_oriented_request
+                && looks_like_task_plan_followup_question(
+                    &display_text,
+                    &recent_successful_tool_records,
+                );
+            let tool_result_grounding_retry_needed = successful_tool_execution_seen
+                && !recent_successful_tool_records.is_empty()
+                && should_retry_with_tool_result_grounding(
+                    &display_text,
+                    &recent_successful_tool_records,
+                );
             let missing_tool_call_signal = parse_issue_detected
                 || completion_claim_signal
                 || deferred_tool_action_signal
                 || tool_unavailable_signal
+                || task_plan_followup_requires_execution
                 || (!successful_tool_execution_seen
                     && looks_like_failed_tool_followthrough(
                         &display_text,
@@ -2775,7 +2801,7 @@ pub(crate) async fn run_tool_call_loop(
                         )
                         .await;
                     }
-                    if completion_claim_signal {
+                    if completion_claim_signal && !tool_result_grounding_retry_needed {
                         runtime_trace::record_event(
                             "tool_call_completion_claim_accepted",
                             Some(channel_name),
@@ -2820,6 +2846,14 @@ pub(crate) async fn run_tool_call_loop(
                     build_failed_tool_retry_prompt(&recent_failed_tool_records)
                 } else if tool_unavailable_signal {
                     build_tool_unavailable_retry_prompt(&tool_specs)
+                } else if task_plan_followup_requires_execution {
+                    build_post_plan_create_start_prompt(&recent_successful_tool_records)
+                        .or_else(|| {
+                            build_task_plan_execution_followup_prompt(
+                                &recent_successful_tool_records,
+                            )
+                        })
+                        .unwrap_or_else(|| build_missing_tool_call_retry_prompt(history))
                 } else {
                     build_missing_tool_call_retry_prompt(history)
                 });
@@ -2831,6 +2865,8 @@ pub(crate) async fn run_tool_call_loop(
                     "tool_error_followthrough_detected"
                 } else if tool_unavailable_signal {
                     "tool_unavailable_claim_detected"
+                } else if task_plan_followup_requires_execution {
+                    "task_plan_followup_requires_execution"
                 } else {
                     "completion_claim_text_detected"
                 };
@@ -2862,12 +2898,7 @@ pub(crate) async fn run_tool_call_loop(
                 continue;
             }
 
-            let grounding_issue = successful_tool_execution_seen
-                && !recent_successful_tool_records.is_empty()
-                && should_retry_with_tool_result_grounding(
-                    &display_text,
-                    &recent_successful_tool_records,
-                );
+            let grounding_issue = tool_result_grounding_retry_needed;
             let can_retry_grounding = grounding_issue
                 && !tool_result_grounding_retry_used
                 && iteration + 1 < max_iterations;
@@ -6746,6 +6777,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn run_tool_call_loop_retries_task_plan_followup_question_for_action_request() {
+        let provider = ScriptedProvider::from_text_responses(vec![
+            r#"<tool_call>
+{"name":"task_plan","arguments":{"action":"create","tasks":[{"title":"Execute the requested rust_kernel workflow"}]}}
+</tool_call>"#,
+            "The active task plan was created, but I don't have the plan_id needed to mark steps complete. Could you provide that plan_id so I can proceed with executing the plan?",
+            "The active task plan was created, but I don't have the plan_id needed to mark steps complete. Could you provide that plan_id so I can proceed with executing the plan?",
+        ]);
+
+        let tools_registry: Vec<Box<dyn Tool>> = vec![Box::new(
+            crate::tools::task_plan::TaskPlanTool::new(Arc::new(SecurityPolicy::default())),
+        )];
+
+        let mut history = vec![
+            ChatMessage::system("test-system"),
+            ChatMessage::user(
+                "Use task_plan first because this request is multi-step. Then complete the plan end-to-end using real tools: create a directory named rust_kernel in the workspace, run pwd and ls -d rust_kernel to verify it exists, delete the directory, and answer with the verification output plus whether cleanup succeeded. Do not stop after planning.",
+            ),
+        ];
+        let observer = NoopObserver;
+
+        let result = run_tool_call_loop(
+            &provider,
+            &mut history,
+            &tools_registry,
+            &observer,
+            "mock-provider",
+            "mock-model",
+            0.0,
+            true,
+            None,
+            "cli",
+            &crate::config::MultimodalConfig::default(),
+            5,
+            None,
+            None,
+            None,
+            &[],
+        )
+        .await
+        .expect_err("task-plan follow-up question should not be accepted as final text");
+
+        let err_text = result.to_string();
+        assert!(
+            err_text.contains("Model repeated intent text without a tool call after 1 retries"),
+            "unexpected error: {err_text}"
+        );
+    }
+
+    #[tokio::test]
     async fn run_tool_call_loop_repairs_failed_task_plan_then_falls_back_to_grounded_summary() {
         let provider = ScriptedProvider::from_text_responses(vec![
             r#"<tool_call>
@@ -8890,6 +8971,27 @@ Tail"#;
             should_auto_plan_current_request(&history),
             "plan-first prompts that explicitly require execution must not be treated as planning-only"
         );
+    }
+
+    #[test]
+    fn looks_like_task_plan_followup_question_detects_plan_id_requests() {
+        let records = vec![SuccessfulToolRecord {
+            name: "task_plan".into(),
+            arguments: serde_json::json!({
+                "action": "create",
+                "tasks": [
+                    {"title": "Create rust_kernel"},
+                    {"title": "Verify it"},
+                    {"title": "Delete it"},
+                ]
+            }),
+            output: "Created 3 task(s).".into(),
+        }];
+
+        assert!(looks_like_task_plan_followup_question(
+            "The active task plan was created, but I don't have the plan_id needed to mark steps complete. Could you provide that plan_id so I can proceed with executing the plan?",
+            &records,
+        ));
     }
 
     #[test]
