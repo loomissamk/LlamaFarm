@@ -610,6 +610,17 @@ fn normalize_task_plan_arguments(
     arguments: serde_json::Value,
     raw_string_hint: Option<&str>,
 ) -> serde_json::Value {
+    fn normalize_task_plan_action(raw: &str) -> Option<&'static str> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "create" | "new" | "init" | "plan" => Some("create"),
+            "add" | "append" => Some("add"),
+            "update" | "set" | "mark" => Some("update"),
+            "list" | "read" | "get" | "show" | "ls" => Some("list"),
+            "delete" | "clear" | "reset" | "remove" => Some("delete"),
+            _ => None,
+        }
+    }
+
     fn normalize_task_items(items: &[serde_json::Value]) -> Option<Vec<serde_json::Value>> {
         let mut tasks = Vec::new();
 
@@ -632,6 +643,27 @@ fn normalize_task_plan_arguments(
         }
 
         (!tasks.is_empty()).then_some(tasks)
+    }
+
+    fn extract_update_from_items(
+        map: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<(u64, String)> {
+        for key in ["tasks", "steps", "updates"] {
+            let items = map.get(key).and_then(serde_json::Value::as_array)?;
+            let item = items.first()?.as_object()?;
+            let id = item
+                .get("id")
+                .or_else(|| item.get("step"))
+                .or_else(|| item.get("task_id"))
+                .and_then(serde_json::Value::as_u64)?;
+            let status = item
+                .get("status")
+                .and_then(serde_json::Value::as_str)
+                .and_then(normalize_string_argument)?;
+            return Some((id, status));
+        }
+
+        None
     }
 
     fn infer_action(map: &serde_json::Map<String, serde_json::Value>) -> Option<&'static str> {
@@ -666,7 +698,13 @@ fn normalize_task_plan_arguments(
 
     match arguments {
         serde_json::Value::Object(mut map) => {
-            if let Some(tasks) = map.get("tasks").and_then(serde_json::Value::as_array) {
+            if let Some((id, status)) = extract_update_from_items(&map) {
+                map.insert("id".to_string(), serde_json::Value::Number(id.into()));
+                map.insert("status".to_string(), serde_json::Value::String(status));
+                map.remove("tasks");
+                map.remove("steps");
+                map.remove("updates");
+            } else if let Some(tasks) = map.get("tasks").and_then(serde_json::Value::as_array) {
                 if let Some(normalized) = normalize_task_items(tasks) {
                     map.insert("tasks".to_string(), serde_json::Value::Array(normalized));
                 }
@@ -679,46 +717,47 @@ fn normalize_task_plan_arguments(
             if map
                 .get("action")
                 .and_then(serde_json::Value::as_str)
-                .and_then(normalize_string_argument)
+                .and_then(normalize_task_plan_action)
                 .is_none()
             {
                 if let Some(action) =
                     extract_alias_string(&map, &["hint", "operation", "op", "mode"])
+                        .and_then(|value| normalize_task_plan_action(&value))
                 {
                     map.insert(
                         "action".to_string(),
-                        serde_json::Value::String(action.to_ascii_lowercase()),
+                        serde_json::Value::String(action.to_string()),
                     );
                 } else if let Some(action) = infer_action(&map) {
                     map.insert(
                         "action".to_string(),
                         serde_json::Value::String(action.to_string()),
                     );
-                } else if let Some(raw) = raw_string_hint.and_then(normalize_string_argument) {
+                } else if let Some(raw) = raw_string_hint.and_then(normalize_task_plan_action) {
                     map.insert(
                         "action".to_string(),
-                        serde_json::Value::String(raw.to_ascii_lowercase()),
+                        serde_json::Value::String(raw.to_string()),
                     );
                 }
             } else if let Some(action) = map
                 .get("action")
                 .and_then(serde_json::Value::as_str)
-                .and_then(normalize_string_argument)
+                .and_then(normalize_task_plan_action)
             {
                 map.insert(
                     "action".to_string(),
-                    serde_json::Value::String(action.to_ascii_lowercase()),
+                    serde_json::Value::String(action.to_string()),
                 );
             }
 
             serde_json::Value::Object(map)
         }
-        serde_json::Value::String(raw) => normalize_string_argument(&raw)
-            .map(|action| serde_json::json!({ "action": action.to_ascii_lowercase() }))
+        serde_json::Value::String(raw) => normalize_task_plan_action(&raw)
+            .map(|action| serde_json::json!({ "action": action }))
             .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new())),
         _ => raw_string_hint
-            .and_then(normalize_string_argument)
-            .map(|action| serde_json::json!({ "action": action.to_ascii_lowercase() }))
+            .and_then(normalize_task_plan_action)
+            .map(|action| serde_json::json!({ "action": action }))
             .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new())),
     }
 }
@@ -5068,6 +5107,32 @@ mod tests {
         assert_eq!(
             calls[0].arguments.get("command").and_then(|value| value.as_str()),
             Some("bash -lc 'mkdir rust_kernel'")
+        );
+    }
+
+    #[test]
+    fn normalize_task_plan_arguments_recovers_update_from_tasks_step_status() {
+        assert_eq!(
+            normalize_tool_arguments(
+                "task_plan",
+                json!({ "action": "update", "tasks": [{ "step": 1, "status": "completed" }] }),
+                None,
+            ),
+            json!({
+                "action": "update",
+                "id": 1,
+                "status": "completed"
+            })
+        );
+    }
+
+    #[test]
+    fn normalize_task_plan_arguments_maps_read_alias_to_list() {
+        assert_eq!(
+            normalize_tool_arguments("task_plan", json!({ "action": "read" }), None),
+            json!({
+                "action": "list"
+            })
         );
     }
 }
