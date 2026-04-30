@@ -808,6 +808,9 @@ pub(super) fn normalize_shell_arguments(
 
             serde_json::Value::Object(map)
         }
+        serde_json::Value::Array(items) => normalize_shell_command_from_array(&items)
+            .map(|command| serde_json::json!({ "command": command }))
+            .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new())),
         serde_json::Value::String(raw) => normalize_shell_command_from_raw(&raw)
             .map(|command| serde_json::json!({ "command": command }))
             .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new())),
@@ -5043,6 +5046,28 @@ mod tests {
                 "cmd": ["bash", "-lc", "ls -R"],
                 "command": "bash -lc 'ls -R'"
             })
+        );
+    }
+
+    #[test]
+    fn normalize_shell_arguments_recovers_command_from_top_level_argv_array() {
+        assert_eq!(
+            normalize_tool_arguments("shell", json!(["bash", "-lc", "mkdir rust_kernel"]), None),
+            json!({
+                "command": "bash -lc 'mkdir rust_kernel'"
+            })
+        );
+    }
+
+    #[test]
+    fn parse_tool_calls_recovers_shell_command_from_root_cmd_array_json() {
+        let response = r#"{"cmd":["bash","-lc","mkdir rust_kernel"]}"#;
+        let (_, calls) = parse_tool_calls(response);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "shell");
+        assert_eq!(
+            calls[0].arguments.get("command").and_then(|value| value.as_str()),
+            Some("bash -lc 'mkdir rust_kernel'")
         );
     }
 }
