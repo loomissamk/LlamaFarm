@@ -109,13 +109,19 @@ pub(super) fn collect_allowed_shell_env_vars(security: &SecurityPolicy) -> Vec<S
 }
 
 fn extract_command_argument(args: &serde_json::Value) -> Option<String> {
-    if let Some(command) = args
-        .get("command")
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|cmd| !cmd.is_empty())
-    {
-        return Some(command.to_string());
+    fn command_from_value(value: &serde_json::Value) -> Option<String> {
+        match value {
+            serde_json::Value::String(command) => {
+                let trimmed = command.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_string())
+            }
+            serde_json::Value::Array(items) => command_from_argv_array(items),
+            _ => None,
+        }
+    }
+
+    if let Some(command) = args.get("command").and_then(command_from_value) {
+        return Some(command);
     }
 
     for alias in [
@@ -128,13 +134,8 @@ fn extract_command_argument(args: &serde_json::Value) -> Option<String> {
         "sh",
         "input",
     ] {
-        if let Some(command) = args
-            .get(alias)
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|cmd| !cmd.is_empty())
-        {
-            return Some(command.to_string());
+        if let Some(command) = args.get(alias).and_then(command_from_value) {
+            return Some(command);
         }
     }
 
@@ -211,6 +212,38 @@ fn infer_script_interpreter(path: &Path) -> Option<&'static str> {
 
 fn shell_quote_single(token: &str) -> String {
     format!("'{}'", token.replace('\'', "'\"'\"'"))
+}
+
+fn render_shell_argv_token(token: &str) -> String {
+    if token.chars().all(|ch| {
+        ch.is_ascii_alphanumeric() || matches!(ch, '/' | '.' | '_' | '-' | ':' | '=' | '+')
+    }) {
+        token.to_string()
+    } else {
+        shell_quote_single(token)
+    }
+}
+
+fn command_from_argv_array(items: &[serde_json::Value]) -> Option<String> {
+    let mut rendered = Vec::with_capacity(items.len());
+
+    for item in items {
+        let token = match item {
+            serde_json::Value::String(value) => {
+                let trimmed = value.trim();
+                if trimmed.is_empty() {
+                    return None;
+                }
+                trimmed.to_string()
+            }
+            serde_json::Value::Number(value) => value.to_string(),
+            serde_json::Value::Bool(value) => value.to_string(),
+            _ => return None,
+        };
+        rendered.push(render_shell_argv_token(&token));
+    }
+
+    (!rendered.is_empty()).then(|| rendered.join(" "))
 }
 
 fn resolve_working_dir(path: &str, base_dir: &Path) -> PathBuf {
@@ -654,6 +687,10 @@ mod tests {
         assert_eq!(
             extract_command_argument(&json!("echo from-string")).as_deref(),
             Some("echo from-string")
+        );
+        assert_eq!(
+            extract_command_argument(&json!({"cmd": ["bash", "-lc", "ls -R"]})).as_deref(),
+            Some("bash -lc 'ls -R'")
         );
     }
 

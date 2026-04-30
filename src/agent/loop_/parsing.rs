@@ -58,6 +58,42 @@ pub(super) fn normalize_shell_command_from_raw(raw: &str) -> Option<String> {
     Some(unwrapped.to_string())
 }
 
+fn shell_quote_single(token: &str) -> String {
+    format!("'{}'", token.replace('\'', "'\"'\"'"))
+}
+
+fn render_shell_argv_token(token: &str) -> String {
+    if token.chars().all(|ch| {
+        ch.is_ascii_alphanumeric() || matches!(ch, '/' | '.' | '_' | '-' | ':' | '=' | '+')
+    }) {
+        token.to_string()
+    } else {
+        shell_quote_single(token)
+    }
+}
+
+fn normalize_shell_command_from_array(items: &[serde_json::Value]) -> Option<String> {
+    let mut rendered = Vec::with_capacity(items.len());
+
+    for item in items {
+        let token = match item {
+            serde_json::Value::String(value) => {
+                let trimmed = value.trim();
+                if trimmed.is_empty() {
+                    return None;
+                }
+                trimmed.to_string()
+            }
+            serde_json::Value::Number(value) => value.to_string(),
+            serde_json::Value::Bool(value) => value.to_string(),
+            _ => return None,
+        };
+        rendered.push(render_shell_argv_token(&token));
+    }
+
+    (!rendered.is_empty()).then(|| rendered.join(" "))
+}
+
 fn normalize_string_argument(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -691,15 +727,26 @@ pub(super) fn normalize_shell_arguments(
     arguments: serde_json::Value,
     raw_string_hint: Option<&str>,
 ) -> serde_json::Value {
-    fn command_from_shell_alias(value: &str) -> Option<String> {
-        if let Some(command) = normalize_shell_command_from_raw(value) {
-            return Some(command);
-        }
+    fn command_from_shell_json(value: &serde_json::Value) -> Option<String> {
+        match value {
+            serde_json::Value::String(raw) => {
+                if let Some(command) = normalize_shell_command_from_raw(raw) {
+                    return Some(command);
+                }
 
-        let parsed = serde_json::from_str::<serde_json::Value>(value.trim()).ok()?;
-        match parsed {
-            serde_json::Value::String(raw) => normalize_shell_command_from_raw(&raw),
-            serde_json::Value::Object(map) => [
+                let parsed = serde_json::from_str::<serde_json::Value>(raw.trim()).ok()?;
+                command_from_shell_json(&parsed)
+            }
+            serde_json::Value::Array(items) => normalize_shell_command_from_array(items),
+            serde_json::Value::Object(map) => {
+                if let Some(command) = map.get("argv").and_then(|value| match value {
+                    serde_json::Value::Array(items) => normalize_shell_command_from_array(items),
+                    _ => None,
+                }) {
+                    return Some(command);
+                }
+
+                [
                 "command",
                 "cmd",
                 "script",
@@ -712,21 +759,16 @@ pub(super) fn normalize_shell_arguments(
             ]
             .iter()
             .find_map(|key| {
-                map.get(*key)
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(normalize_shell_command_from_raw)
-            }),
+                map.get(*key).and_then(command_from_shell_json)
+            })
+            }
             _ => None,
         }
     }
 
     match arguments {
         serde_json::Value::Object(mut map) => {
-            if let Some(command) = map
-                .get("command")
-                .and_then(|v| v.as_str())
-                .and_then(normalize_shell_command_from_raw)
-            {
+            if let Some(command) = map.get("command").and_then(command_from_shell_json) {
                 map.insert("command".to_string(), serde_json::Value::String(command));
                 return serde_json::Value::Object(map);
             }
@@ -741,11 +783,9 @@ pub(super) fn normalize_shell_arguments(
                 "sh",
                 "input",
             ] {
-                if let Some(value) = map.get(alias).and_then(|v| v.as_str()) {
-                    if let Some(command) = command_from_shell_alias(value) {
-                        map.insert("command".to_string(), serde_json::Value::String(command));
-                        return serde_json::Value::Object(map);
-                    }
+                if let Some(command) = map.get(alias).and_then(command_from_shell_json) {
+                    map.insert("command".to_string(), serde_json::Value::String(command));
+                    return serde_json::Value::Object(map);
                 }
             }
 
@@ -4991,6 +5031,17 @@ mod tests {
             json!({
                 "hint": r#"{"command":"lsusb","working_directory":"/root"}"#,
                 "command": "lsusb"
+            })
+        );
+    }
+
+    #[test]
+    fn normalize_shell_arguments_recovers_command_from_argv_alias() {
+        assert_eq!(
+            normalize_tool_arguments("shell", json!({ "cmd": ["bash", "-lc", "ls -R"] }), None),
+            json!({
+                "cmd": ["bash", "-lc", "ls -R"],
+                "command": "bash -lc 'ls -R'"
             })
         );
     }
