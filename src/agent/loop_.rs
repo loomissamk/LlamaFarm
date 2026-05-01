@@ -203,6 +203,7 @@ const AUTO_CRON_DELIVERY_CHANNELS: &[&str] = &["telegram", "discord", "slack", "
 
 const NON_CLI_APPROVAL_WAIT_TIMEOUT_SECS: u64 = 300;
 const NON_CLI_APPROVAL_POLL_INTERVAL_MS: u64 = 250;
+const REPEATED_FILE_WRITE_STALL_THRESHOLD: usize = 3;
 const MISSING_TOOL_CALL_RETRY_PROMPT: &str = "Internal correction: stay on the current user task. Your last reply implied follow-up action, but no valid tool call was emitted. If another tool step is still required, emit that tool call now and nothing else. For shell actions, prefer a single real command or the runtime's canonical shell tool syntax; do not wrap it in markdown, do not describe what you would run, and do not switch topics. If file creation or editing is needed, prefer the dedicated file tools. If shell-level file creation is still required, use a direct command and, for heredocs, use a quoted delimiter like << 'EOF'. If no tool is needed, provide the complete final answer now and do not defer action.";
 const DUPLICATE_TOOL_CALL_RETRY_PROMPT: &str = "Internal correction: the requested tool action was already completed earlier in this turn. Do not repeat the same tool call. Use the existing tool results and provide the final answer now.";
 const TOOL_UNAVAILABLE_RETRY_PROMPT_PREFIX: &str = "Internal correction: your prior reply claimed required tools were unavailable. Use only the runtime-allowed tools listed below. If tool use is needed, emit the real tool call now instead of refusing, narrating, or giving an example.";
@@ -1599,6 +1600,68 @@ fn shell_command_removes_path(command: &str, path: &str) -> bool {
     command.contains("rm ") && command_mentions_path(command, path)
 }
 
+fn detect_repeated_file_write_stall(records: &[SuccessfulToolRecord]) -> Option<(String, usize)> {
+    let mut target_path: Option<String> = None;
+    let mut write_count = 0usize;
+
+    for record in records.iter().rev() {
+        match record.name.as_str() {
+            "file_write" => {
+                let Some(path) = record_argument_string(record, "path")
+                    .map(str::trim)
+                    .filter(|path| !path.is_empty())
+                else {
+                    break;
+                };
+
+                match target_path.as_deref() {
+                    None => {
+                        target_path = Some(path.to_string());
+                        write_count = 1;
+                    }
+                    Some(existing) if existing == path => {
+                        write_count = write_count.saturating_add(1);
+                    }
+                    Some(_) => break,
+                }
+            }
+            "file_read" => {
+                let Some(existing) = target_path.as_deref() else {
+                    break;
+                };
+                if record_argument_string(record, "path")
+                    .map(str::trim)
+                    .is_some_and(|path| path == existing)
+                {
+                    continue;
+                }
+                break;
+            }
+            "task_plan" => {
+                if target_path.is_none() {
+                    break;
+                }
+            }
+            "shell" => {
+                let Some(existing) = target_path.as_deref() else {
+                    break;
+                };
+                if record_argument_string(record, "command")
+                    .is_some_and(|command| command_mentions_path(command, existing))
+                {
+                    break;
+                }
+                break;
+            }
+            _ => break,
+        }
+    }
+
+    (write_count >= REPEATED_FILE_WRITE_STALL_THRESHOLD)
+        .then(|| target_path.map(|path| (path, write_count)))
+        .flatten()
+}
+
 fn synthesize_python_execution_answer(records: &[SuccessfulToolRecord]) -> Option<String> {
     for (idx, run_record) in records.iter().enumerate().rev() {
         if run_record.name != "shell" {
@@ -2253,6 +2316,13 @@ pub(crate) async fn run_tool_call_loop(
     let mut retry_count: usize = 0;
     let mut recent_successful_tool_records: Vec<SuccessfulToolRecord> = Vec::new();
     let mut recent_failed_tool_records: Vec<FailedToolRecord> = Vec::new();
+    // Counts consecutive iterations where web_search ran but web_fetch did not.
+    // Resets to 0 as soon as any web_fetch succeeds in an iteration.
+    let mut consecutive_web_searches_without_fetch: usize = 0;
+    // Tracks (tool_name, normalized_error_prefix) for the last failed iteration to
+    // detect when the same tool keeps failing with the same error class.
+    let mut last_failure_signature: Option<(String, String)> = None;
+    let mut consecutive_same_failure_count: usize = 0;
     let mut prompt_tool_fallback_used = false;
     let bypass_non_cli_approval_for_turn =
         approval.is_some_and(|mgr| channel_name != "cli" && mgr.consume_non_cli_allow_all_once());
@@ -3486,6 +3556,14 @@ pub(crate) async fn run_tool_call_loop(
         let iteration_had_web_search_without_fetch =
             current_successful_tool_records.iter().any(|r| r.name == "web_search_tool")
                 && !current_successful_tool_records.iter().any(|r| r.name == "web_fetch");
+        let iteration_had_fetch =
+            current_successful_tool_records.iter().any(|r| r.name == "web_fetch");
+        if iteration_had_web_search_without_fetch {
+            consecutive_web_searches_without_fetch =
+                consecutive_web_searches_without_fetch.saturating_add(1);
+        } else if iteration_had_fetch {
+            consecutive_web_searches_without_fetch = 0;
+        }
 
         if !current_successful_tool_records.is_empty() {
             recent_successful_tool_records.extend(current_successful_tool_records);
@@ -3496,11 +3574,30 @@ pub(crate) async fn run_tool_call_loop(
         }
 
         if !current_failed_tool_records.is_empty() {
+            // Detect when the same tool keeps failing with the same error class across iterations.
+            if current_failed_tool_records.len() == 1 {
+                let rec = &current_failed_tool_records[0];
+                let error_prefix = rec.output.split('\n').next().unwrap_or("").trim();
+                let sig = (rec.name.clone(), error_prefix.to_ascii_lowercase());
+                if last_failure_signature.as_ref() == Some(&sig) {
+                    consecutive_same_failure_count =
+                        consecutive_same_failure_count.saturating_add(1);
+                } else {
+                    last_failure_signature = Some(sig);
+                    consecutive_same_failure_count = 1;
+                }
+            } else {
+                last_failure_signature = None;
+                consecutive_same_failure_count = 0;
+            }
             recent_failed_tool_records.extend(current_failed_tool_records);
             let recent_len = recent_failed_tool_records.len();
             if recent_len > 8 {
                 recent_failed_tool_records.drain(..recent_len - 8);
             }
+        } else {
+            last_failure_signature = None;
+            consecutive_same_failure_count = 0;
         }
 
         for (tool_name, tool_call_id, outcome) in ordered_results.into_iter().flatten() {
@@ -3578,17 +3675,53 @@ pub(crate) async fn run_tool_call_loop(
         }
 
         post_tool_execution_prompt = if !iteration_had_failed_tools {
+            if let Some((path, write_count)) =
+                detect_repeated_file_write_stall(&recent_successful_tool_records)
+            {
+                Some(format!(
+                    "STOP. The file `{path}` has already been written {write_count} times without advancing the task. \
+                     Do NOT call `file_write` again for the same path right now. \
+                     Use the verified file state and move forward with a different tool: \
+                     `file_read` if you need to inspect the current contents, `shell` if you need to run, test, or build it, \
+                     or `task_plan` update if the write step is already complete."
+                ))
+            } else
             // Prefer web-research continuation whenever the latest search still
             // has relevant, unfetched URLs for the current request.
             if iteration_had_web_search_without_fetch {
-                build_agentic_web_research_followup_prompt(
-                    history,
-                    &recent_successful_tool_records,
-                )
-                .or_else(|| build_post_web_search_fetch_prompt(&recent_successful_tool_records))
-                .or_else(|| {
-                    build_task_plan_execution_followup_prompt(&recent_successful_tool_records)
-                })
+                // After 2+ consecutive searches without any fetch, emit a hard override
+                // prompt so the model cannot search again before fetching at least one URL.
+                if consecutive_web_searches_without_fetch >= 2 {
+                    let force_urls = extract_candidate_urls_from_search_output(
+                        recent_successful_tool_records
+                            .iter()
+                            .rev()
+                            .find(|r| r.name == "web_search_tool")
+                            .map(|r| r.output.as_str())
+                            .unwrap_or(""),
+                        3,
+                    );
+                    let url_list = if force_urls.is_empty() {
+                        "the URLs returned by the most recent search".to_string()
+                    } else {
+                        force_urls.join(", ")
+                    };
+                    Some(format!(
+                        "STOP. You have called web_search_tool {consecutive_web_searches_without_fetch} times in a row without reading any page. \
+                         DO NOT call web_search_tool again. \
+                         You MUST call web_fetch NOW on: {url_list}. \
+                         Fetch one URL, read the content, then provide your answer."
+                    ))
+                } else {
+                    build_agentic_web_research_followup_prompt(
+                        history,
+                        &recent_successful_tool_records,
+                    )
+                    .or_else(|| build_post_web_search_fetch_prompt(&recent_successful_tool_records))
+                    .or_else(|| {
+                        build_task_plan_execution_followup_prompt(&recent_successful_tool_records)
+                    })
+                }
             } else if iteration_executed_non_plan_tool {
                 build_agentic_web_research_followup_prompt(history, &recent_successful_tool_records)
                     .or_else(|| {
@@ -3602,6 +3735,20 @@ pub(crate) async fn run_tool_call_loop(
                     .or_else(|| Some("Internal continuation: task plan created. Begin execution NOW — use task_plan(action:list) to retrieve the steps, then immediately call the tool for step 1. Do not describe or summarise the plan, just execute.".to_string()))
             } else {
                 build_agentic_web_research_followup_prompt(history, &recent_successful_tool_records)
+            }
+        } else if consecutive_same_failure_count >= 3 {
+            // Same tool keeps failing with the same error 3+ times — break the stall by
+            // telling the model explicitly that the approach is not working.
+            if let Some((ref failing_tool, ref error_hint)) = last_failure_signature {
+                let short_error = truncate_with_ellipsis(error_hint, 120);
+                Some(format!(
+                    "STOP. The `{failing_tool}` tool has failed {consecutive_same_failure_count} consecutive times with the same error: \"{short_error}\". \
+                     This approach is not working. Do NOT call `{failing_tool}` with the same parameters again. \
+                     Try a completely different approach or tool to accomplish the goal, \
+                     or if no alternative exists, explain why the task cannot be completed."
+                ))
+            } else {
+                None
             }
         } else {
             None
@@ -7148,6 +7295,188 @@ mod tests {
             }),
             "loop should inject shell-specific repair guidance after placeholder-path failures"
         );
+    }
+
+    #[tokio::test]
+    async fn run_tool_call_loop_breaks_repeated_file_write_stalls() {
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+        let provider = ResultScriptedProvider::from_results(
+            vec![
+                Ok(ChatResponse {
+                    text: Some(
+                        r#"<tool_call>
+{"name":"file_write","arguments":{"path":"fib.py","content":"print(1)"}}
+</tool_call>"#
+                            .to_string(),
+                    ),
+                    tool_calls: Vec::new(),
+                    usage: None,
+                    metrics: None,
+                    reasoning_content: None,
+                }),
+                Ok(ChatResponse {
+                    text: Some(
+                        r#"<tool_call>
+{"name":"file_write","arguments":{"path":"fib.py","content":"print(1)\nprint(1)"}}
+</tool_call>"#
+                            .to_string(),
+                    ),
+                    tool_calls: Vec::new(),
+                    usage: None,
+                    metrics: None,
+                    reasoning_content: None,
+                }),
+                Ok(ChatResponse {
+                    text: Some(
+                        r#"<tool_call>
+{"name":"file_write","arguments":{"path":"fib.py","content":"print(1)\nprint(1)\nprint(2)"}}
+</tool_call>"#
+                            .to_string(),
+                    ),
+                    tool_calls: Vec::new(),
+                    usage: None,
+                    metrics: None,
+                    reasoning_content: None,
+                }),
+                Ok(ChatResponse {
+                    text: Some(
+                        r#"<tool_call>
+{"name":"file_read","arguments":{"path":"fib.py"}}
+</tool_call>"#
+                            .to_string(),
+                    ),
+                    tool_calls: Vec::new(),
+                    usage: None,
+                    metrics: None,
+                    reasoning_content: None,
+                }),
+                Ok(ChatResponse {
+                    text: Some("done after inspection".to_string()),
+                    tool_calls: Vec::new(),
+                    usage: None,
+                    metrics: None,
+                    reasoning_content: None,
+                }),
+            ],
+            Arc::clone(&provider_calls),
+        );
+
+        let file_write_invocations = Arc::new(AtomicUsize::new(0));
+        let tools_registry: Vec<Box<dyn Tool>> = vec![
+            Box::new(StaticOutputTool::new(
+                "file_write",
+                "Written bytes to fib.py",
+                Arc::clone(&file_write_invocations),
+            )),
+            Box::new(StaticOutputTool::new(
+                "file_read",
+                "1: print(1)\n2: print(1)\n3: print(2)",
+                Arc::new(AtomicUsize::new(0)),
+            )),
+        ];
+
+        let mut history = vec![
+            ChatMessage::system("test-system"),
+            ChatMessage::user(
+                "write a python fibonacci script to fib.py, inspect it, and answer",
+            ),
+        ];
+        let observer = NoopObserver;
+
+        let result = run_tool_call_loop(
+            &provider,
+            &mut history,
+            &tools_registry,
+            &observer,
+            "mock-provider",
+            "mock-model",
+            0.0,
+            true,
+            None,
+            "cli",
+            &crate::config::MultimodalConfig::default(),
+            6,
+            None,
+            None,
+            None,
+            &[],
+        )
+        .await
+        .expect("repeated file_write churn should trigger a stop prompt and advance to file_read");
+
+        assert_eq!(result, "done after inspection");
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 5);
+        assert_eq!(file_write_invocations.load(Ordering::SeqCst), 3);
+        assert!(
+            history.iter().any(|msg| {
+                msg.role == "user"
+                    && msg.content.contains("The file `fib.py` has already been written 3 times")
+                    && msg.content.contains("Do NOT call `file_write` again")
+            }),
+            "loop should inject a repeated file_write stall-breaker prompt"
+        );
+    }
+
+    #[test]
+    fn detect_repeated_file_write_stall_counts_same_path_churn() {
+        let records = vec![
+            SuccessfulToolRecord {
+                name: "file_write".into(),
+                arguments: serde_json::json!({"path":"fib.py","content":"print(1)"}),
+                output: "Written".into(),
+            },
+            SuccessfulToolRecord {
+                name: "file_write".into(),
+                arguments: serde_json::json!({"path":"fib.py","content":"print(1)\nprint(1)"}),
+                output: "Written".into(),
+            },
+            SuccessfulToolRecord {
+                name: "file_write".into(),
+                arguments: serde_json::json!({"path":"fib.py","content":"print(1)\nprint(1)\nprint(2)"}),
+                output: "Written".into(),
+            },
+        ];
+
+        assert_eq!(
+            detect_repeated_file_write_stall(&records),
+            Some(("fib.py".to_string(), 3))
+        );
+    }
+
+    #[test]
+    fn detect_repeated_file_write_stall_ignores_executed_or_unrelated_paths() {
+        let executed_records = vec![
+            SuccessfulToolRecord {
+                name: "file_write".into(),
+                arguments: serde_json::json!({"path":"fib.py","content":"print(1)"}),
+                output: "Written".into(),
+            },
+            SuccessfulToolRecord {
+                name: "shell".into(),
+                arguments: serde_json::json!({"command":"python3 fib.py"}),
+                output: "1".into(),
+            },
+        ];
+        assert_eq!(detect_repeated_file_write_stall(&executed_records), None);
+
+        let mixed_path_records = vec![
+            SuccessfulToolRecord {
+                name: "file_write".into(),
+                arguments: serde_json::json!({"path":"fib.py","content":"print(1)"}),
+                output: "Written".into(),
+            },
+            SuccessfulToolRecord {
+                name: "file_write".into(),
+                arguments: serde_json::json!({"path":"other.py","content":"print(2)"}),
+                output: "Written".into(),
+            },
+            SuccessfulToolRecord {
+                name: "file_write".into(),
+                arguments: serde_json::json!({"path":"other.py","content":"print(3)"}),
+                output: "Written".into(),
+            },
+        ];
+        assert_eq!(detect_repeated_file_write_stall(&mixed_path_records), None);
     }
 
     #[test]

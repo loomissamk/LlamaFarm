@@ -25,6 +25,7 @@ What this uses:
 - persistent volume: `llamafarm-bundle-data`
 - data mount inside container: `/llamafarm-data`
 - default UI/API port: `42617`
+- companion UI container: `OpenWebUI`
 
 What not to do:
 
@@ -95,6 +96,31 @@ Expected outcome:
 - the container sees the intended NVIDIA GPU
 - Docker device requests are present
 
+### Remote GPU host via SSH
+
+Use this when the target box is a separate operator-managed GPU host on the
+same trusted LAN/WLAN, for example `192.168.1.154`.
+
+Prefer a full IP or a real SSH host alias. Do not rely on shorthand aliases
+such as `154` unless they are already known-good in the local SSH config.
+
+```bash
+export HOST=192.168.1.154
+ssh "$HOST" "hostname"
+ssh "$HOST" "docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}\t{{.Ports}}' | sed -n '1,8p'"
+ssh "$HOST" "curl -fsS http://127.0.0.1:42617/health"
+ssh "$HOST" "docker inspect LlamaFarm --format '{{json .Mounts}}'"
+ssh "$HOST" "docker exec LlamaFarm nvidia-smi -L"
+ssh "$HOST" "docker exec LlamaFarm grep -n 'request_timeout_secs' /llamafarm-data/.llamafarm/config.toml"
+```
+
+Expected outcome:
+
+- `LlamaFarm` is up and healthy on the remote host
+- the remote bundle still mounts `llamafarm-bundle-data` at `/llamafarm-data`
+- `nvidia-smi -L` works inside the container
+- the remote gateway timeout matches the workload the box is expected to handle
+
 ## Acceptance Smoke
 
 Use this prompt against `/agent` after each GPU-host redeploy. The runtime must create a task plan first, then actually execute the plan instead of stopping at the plan summary or asking for a `plan_id`.
@@ -121,6 +147,47 @@ Pass criteria:
 - later turns emit real tool calls
 - final answer includes verification output and cleanup status
 - the model does not loop on the same tool and does not ask for a `plan_id`
+
+### Model capability note
+
+This smoke is intentionally stricter than a plain health check. A healthy Docker
+deployment can still fail this acceptance smoke if the active default model is
+too weak at multi-step tool follow-through.
+
+One concrete failure mode is:
+
+```text
+Provider error: Model repeated intent text without a tool call after 1 retries
+```
+
+If that happens:
+
+- treat the Docker deployment itself as healthy if `/health`, mounts, and
+  `docker ps` checks already passed
+- switch the box to a stronger default local model for agentic work
+- rerun the same acceptance smoke before calling the host good
+
+Recommended stronger local defaults for this smoke:
+
+- `qwen3.5:9b`
+- `gpt-oss:20b`
+
+### Long-running local-model note
+
+On slower local models, long `/agent` requests can legitimately run for several
+minutes. The acceptance smoke above is only valid if the gateway timeout is high
+enough for the active model.
+
+Check the effective timeout:
+
+```bash
+docker exec LlamaFarm grep -n "request_timeout_secs" /llamafarm-data/.llamafarm/config.toml
+```
+
+If the box is expected to handle longer coding/research turns, raise
+`[gateway].request_timeout_secs` before restarting the container. For
+interactive operator sessions, prefer the web UI or `/ws/chat` so progress is
+visible while the tool loop runs.
 
 ## Rollback
 
