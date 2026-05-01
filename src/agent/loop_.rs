@@ -119,9 +119,13 @@ pub(crate) fn scrub_credentials(input: &str) -> String {
 
 pub(crate) fn configured_native_tools_enabled(
     tool_dispatcher: &str,
+    provider_name: &str,
+    model: &str,
     provider_supports_native_tools: bool,
 ) -> bool {
-    !tool_dispatcher.trim().eq_ignore_ascii_case("xml") && provider_supports_native_tools
+    !tool_dispatcher.trim().eq_ignore_ascii_case("xml")
+        && provider_supports_native_tools
+        && native_tool_transport_supported(provider_name, model)
 }
 
 fn inject_prompt_tool_fallback_instructions(
@@ -564,6 +568,26 @@ fn is_small_model_for_native_tools(model: &str) -> bool {
     matches!(tag.as_str(), "1b" | "2b")
         || tag.starts_with("1b-")
         || tag.starts_with("2b-")
+}
+
+/// Returns false for provider/model combinations that currently advertise native
+/// tool support but are not reliable enough for LlamaFarm's autonomous loop.
+fn native_tool_transport_supported(provider_name: &str, model: &str) -> bool {
+    if is_small_model_for_native_tools(model) {
+        return false;
+    }
+
+    let provider = provider_name.trim().to_ascii_lowercase();
+    let normalized_model = model.strip_suffix(":cloud").unwrap_or(model).to_ascii_lowercase();
+
+    // Ollama currently rejects some gpt-oss tool calls server-side by trying to
+    // parse raw shell text as JSON. Force compatibility tool mode up front so the
+    // model can still execute tools reliably on high-end local GPU boxes.
+    if provider == "ollama" && normalized_model.contains("gpt-oss") {
+        return false;
+    }
+
+    true
 }
 
 fn looks_like_unverified_action_completion_without_tool_call(text: &str) -> bool {
@@ -2297,7 +2321,14 @@ pub(crate) async fn run_tool_call_loop(
         .try_with(|enabled| *enabled)
         .ok()
         .flatten()
-        .unwrap_or_else(|| provider.supports_native_tools() && !is_small_model_for_native_tools(model))
+        .unwrap_or_else(|| {
+            configured_native_tools_enabled(
+                "auto",
+                provider_name,
+                model,
+                provider.supports_native_tools(),
+            )
+        })
         && !tool_specs.is_empty();
     let turn_id = Uuid::new_v4().to_string();
     let mut seen_tool_signatures: HashSet<(String, String)> = HashSet::new();
@@ -4293,6 +4324,8 @@ pub async fn run(
     };
     let native_tools = configured_native_tools_enabled(
         &config.agent.tool_dispatcher,
+        provider_name,
+        model_name,
         provider.supports_native_tools(),
     );
     let mut system_prompt = crate::channels::build_system_prompt_with_mode(
@@ -4707,6 +4740,8 @@ pub async fn process_message(config: Config, message: &str) -> Result<String> {
     };
     let native_tools = configured_native_tools_enabled(
         &config.agent.tool_dispatcher,
+        provider_name,
+        &model_name,
         provider.supports_native_tools(),
     );
     let mut system_prompt = crate::channels::build_system_prompt_with_mode(
@@ -4788,13 +4823,54 @@ mod tests {
 
     #[test]
     fn configured_native_tools_enabled_honors_xml_override() {
-        assert!(!configured_native_tools_enabled("xml", true));
+        assert!(!configured_native_tools_enabled(
+            "xml",
+            "ollama",
+            "qwen3-coder:30b",
+            true
+        ));
     }
 
     #[test]
     fn configured_native_tools_enabled_uses_provider_capability_outside_xml_mode() {
-        assert!(configured_native_tools_enabled("auto", true));
-        assert!(!configured_native_tools_enabled("native", false));
+        assert!(configured_native_tools_enabled(
+            "auto",
+            "ollama",
+            "qwen3-coder:30b",
+            true
+        ));
+        assert!(!configured_native_tools_enabled(
+            "native",
+            "ollama",
+            "qwen3-coder:30b",
+            false
+        ));
+    }
+
+    #[test]
+    fn configured_native_tools_enabled_disables_ollama_gpt_oss_models() {
+        assert!(!configured_native_tools_enabled(
+            "auto",
+            "ollama",
+            "gpt-oss:120b",
+            true
+        ));
+        assert!(!configured_native_tools_enabled(
+            "auto",
+            "ollama",
+            "gpt-oss:20b:cloud",
+            true
+        ));
+    }
+
+    #[test]
+    fn configured_native_tools_enabled_preserves_non_ollama_gpt_oss_models() {
+        assert!(configured_native_tools_enabled(
+            "auto",
+            "openai",
+            "openai/gpt-oss-120b",
+            true
+        ));
     }
 
     #[test]

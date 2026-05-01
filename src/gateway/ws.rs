@@ -1826,6 +1826,8 @@ async fn handle_socket(mut socket: WebSocket, state: AppState) {
                 };
                 let native_tools = crate::agent::loop_::configured_native_tools_enabled(
                     &config_guard.agent.tool_dispatcher,
+                    &provider_label,
+                    &runtime.model,
                     runtime.provider.supports_native_tools(),
                 );
                 let mut system_prompt = crate::channels::build_system_prompt_with_mode(
