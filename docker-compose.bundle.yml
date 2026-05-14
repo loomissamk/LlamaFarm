@@ -28,7 +28,7 @@ services:
       context: .
       target: bundle
       args:
-        LLAMAFARM_CARGO_FEATURES: browser-native
+        LLAMAFARM_CARGO_FEATURES: browser-native,db-mongo
     container_name: LlamaFarm
     restart: unless-stopped
     init: true
