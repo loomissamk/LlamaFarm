@@ -41,20 +41,29 @@ impl Tool for DbSchemaTool {
                 )
             })
             .collect();
-        json!({
+        let only_one = names.len() == 1;
+        let mut schema = json!({
             "type": "object",
             "properties": {
                 "connection": {
                     "type": "string",
                     "description": format!(
-                        "Name of the database connection. Available: {}",
-                        descs.join(", ")
+                        "Name of the database connection. Available: {}{}",
+                        descs.join(", "),
+                        if only_one {
+                            format!(" — use \"{}\"", names[0])
+                        } else {
+                            String::new()
+                        }
                     ),
                     "enum": names
                 }
-            },
-            "required": ["connection"]
-        })
+            }
+        });
+        if !only_one {
+            schema["required"] = json!(["connection"]);
+        }
+        schema
     }
 
     fn is_read_only(&self) -> bool {
@@ -65,11 +74,20 @@ impl Tool for DbSchemaTool {
         let conn_name = match args["connection"].as_str() {
             Some(n) if !n.is_empty() => n,
             _ => {
-                return Ok(ToolResult {
-                    success: false,
-                    output: String::new(),
-                    error: Some("Missing 'connection' parameter".into()),
-                })
+                if self.connections.len() == 1 {
+                    self.connections[0].name.as_str()
+                } else {
+                    let available: Vec<&str> =
+                        self.connections.iter().map(|c| c.name.as_str()).collect();
+                    return Ok(ToolResult {
+                        success: false,
+                        output: String::new(),
+                        error: Some(format!(
+                            "Missing 'connection' parameter. Available: {}",
+                            available.join(", ")
+                        )),
+                    });
+                }
             }
         };
 

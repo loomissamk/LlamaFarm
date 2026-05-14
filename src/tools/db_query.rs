@@ -37,25 +37,41 @@ impl Tool for DbQueryTool {
 
     fn parameters_schema(&self) -> serde_json::Value {
         let names: Vec<String> = self.connections.iter().map(|c| c.name.clone()).collect();
-        json!({
+        let only_one = names.len() == 1;
+        let conn_desc = if only_one {
+            format!(
+                "Name of the database connection to query. Use \"{}\"",
+                names[0]
+            )
+        } else {
+            format!(
+                "Name of the database connection to query. Available: {}",
+                names.join(", ")
+            )
+        };
+        let mut schema = json!({
             "type": "object",
             "properties": {
                 "connection": {
                     "type": "string",
-                    "description": "Name of the database connection to query",
+                    "description": conn_desc,
                     "enum": names
                 },
                 "query": {
                     "type": "string",
-                    "description": "SQL SELECT statement, or MongoDB JSON query object"
+                    "description": "SQL SELECT statement (sqlite/postgres), or MongoDB JSON: {\"collection\":\"...\",\"filter\":{...},\"limit\":N}"
                 },
                 "max_rows": {
                     "type": "integer",
                     "description": "Maximum rows to return (default: connection's max_rows setting)"
                 }
             },
-            "required": ["connection", "query"]
-        })
+            "required": if only_one { json!(["query"]) } else { json!(["connection","query"]) }
+        });
+        if only_one {
+            schema["required"] = json!(["query"]);
+        }
+        schema
     }
 
     fn is_read_only(&self) -> bool {
@@ -66,11 +82,20 @@ impl Tool for DbQueryTool {
         let conn_name = match args["connection"].as_str() {
             Some(n) if !n.is_empty() => n,
             _ => {
-                return Ok(ToolResult {
-                    success: false,
-                    output: String::new(),
-                    error: Some("Missing 'connection' parameter".into()),
-                })
+                if self.connections.len() == 1 {
+                    self.connections[0].name.as_str()
+                } else {
+                    let available: Vec<&str> =
+                        self.connections.iter().map(|c| c.name.as_str()).collect();
+                    return Ok(ToolResult {
+                        success: false,
+                        output: String::new(),
+                        error: Some(format!(
+                            "Missing 'connection' parameter. Available: {}",
+                            available.join(", ")
+                        )),
+                    });
+                }
             }
         };
 
