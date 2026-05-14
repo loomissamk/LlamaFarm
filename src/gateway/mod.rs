@@ -926,7 +926,8 @@ pub async fn run_gateway(host: &str, port: u16, config: Config) -> Result<()> {
             post(api::handle_federation_task_cancel),
         )
         // ── Database explorer ──
-        .route("/api/db/connections", get(api::handle_api_db_connections))
+        .route("/api/db/connections", get(api::handle_api_db_connections).post(api::handle_api_db_add_connection))
+        .route("/api/db/connections/{name}", delete(api::handle_api_db_remove_connection))
         .route("/api/db/{name}/schema", get(api::handle_api_db_schema))
         .route("/api/db/{name}/query", post(api::handle_api_db_query))
         // ── SSE event stream ──

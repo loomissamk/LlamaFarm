@@ -3662,6 +3662,99 @@ pub async fn handle_api_db_connections(
     Json(serde_json::json!({ "connections": connections })).into_response()
 }
 
+/// POST /api/db/connections — add a new DB connection and persist to config.toml.
+#[derive(serde::Deserialize)]
+pub struct DbAddConnectionBody {
+    pub name: String,
+    pub driver: String,
+    pub uri: String,
+    pub database: Option<String>,
+    pub label: Option<String>,
+    pub read_only: Option<bool>,
+    pub max_rows: Option<usize>,
+}
+
+pub async fn handle_api_db_add_connection(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<DbAddConnectionBody>,
+) -> impl IntoResponse {
+    if let Err(e) = require_auth(&state, &headers) {
+        return e.into_response();
+    }
+
+    let driver = match body.driver.as_str() {
+        "sqlite" => crate::config::DbDriver::Sqlite,
+        "postgres" => crate::config::DbDriver::Postgres,
+        "mongodb" => crate::config::DbDriver::Mongodb,
+        "mysql" => crate::config::DbDriver::Mysql,
+        other => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": format!("Unknown driver '{other}'") })),
+            ).into_response();
+        }
+    };
+
+    let new_conn = crate::config::DbConnectionConfig {
+        name: body.name.clone(),
+        driver,
+        uri: body.uri,
+        database: body.database,
+        read_only: body.read_only.unwrap_or(true),
+        max_rows: body.max_rows.unwrap_or(500),
+        label: body.label,
+    };
+
+    // Validate name is unique and non-empty
+    if body.name.trim().is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": "name is required" }))).into_response();
+    }
+
+    let mut config = state.config.lock().clone();
+    if config.db_connections.iter().any(|c| c.name == body.name) {
+        return (StatusCode::CONFLICT, Json(serde_json::json!({ "error": format!("Connection '{}' already exists", body.name) }))).into_response();
+    }
+
+    config.db_connections.push(new_conn);
+
+    // Persist to config.toml
+    if let Err(e) = config.save().await {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("Saved in memory but failed to persist: {e}") }))).into_response();
+    }
+
+    *state.config.lock() = config;
+
+    Json(serde_json::json!({ "status": "ok" })).into_response()
+}
+
+/// DELETE /api/db/connections/{name} — remove a DB connection and persist to config.toml.
+pub async fn handle_api_db_remove_connection(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Err(e) = require_auth(&state, &headers) {
+        return e.into_response();
+    }
+
+    let mut config = state.config.lock().clone();
+    let before = config.db_connections.len();
+    config.db_connections.retain(|c| c.name != name);
+
+    if config.db_connections.len() == before {
+        return (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": format!("Connection '{name}' not found") }))).into_response();
+    }
+
+    if let Err(e) = config.save().await {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("Removed in memory but failed to persist: {e}") }))).into_response();
+    }
+
+    *state.config.lock() = config;
+
+    Json(serde_json::json!({ "status": "ok" })).into_response()
+}
+
 /// GET /api/db/{name}/schema — fetch schema for a named connection.
 pub async fn handle_api_db_schema(
     State(state): State<AppState>,
