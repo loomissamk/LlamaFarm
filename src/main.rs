@@ -61,6 +61,7 @@ mod config;
 mod coordination;
 mod cost;
 mod cron;
+mod db;
 mod daemon;
 mod doctor;
 mod federation;

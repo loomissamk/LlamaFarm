@@ -89,7 +89,7 @@ impl Tool for DbSchemaTool {
             }
         };
 
-        let adapter = match build_adapter(conn_cfg) {
+        let adapter: Box<dyn crate::db::DbAdapter> = match build_adapter(conn_cfg) {
             Ok(a) => a,
             Err(e) => {
                 return Ok(ToolResult {

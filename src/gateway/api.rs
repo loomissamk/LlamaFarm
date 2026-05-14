@@ -3684,20 +3684,21 @@ pub async fn handle_api_db_schema(
         }
     };
 
-    match crate::db::build_adapter(&conn_cfg) {
-        Err(e) => (
+    let adapter: Box<dyn crate::db::DbAdapter> = match crate::db::build_adapter(&conn_cfg) {
+        Ok(a) => a,
+        Err(e) => return (
             StatusCode::BAD_GATEWAY,
             Json(serde_json::json!({ "error": format!("Connection failed: {e}") })),
         )
             .into_response(),
-        Ok(adapter) => match adapter.schema().await {
-            Ok(schema) => Json(schema).into_response(),
-            Err(e) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": format!("Schema fetch failed: {e}") })),
-            )
-                .into_response(),
-        },
+    };
+    match adapter.schema().await {
+        Ok(schema) => Json(schema).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("Schema fetch failed: {e}") })),
+        )
+            .into_response(),
     }
 }
 
@@ -3740,20 +3741,21 @@ pub async fn handle_api_db_query(
 
     let max_rows = body.max_rows.unwrap_or(conn_cfg.max_rows).min(conn_cfg.max_rows);
 
-    match crate::db::build_adapter(&conn_cfg) {
-        Err(e) => (
+    let adapter: Box<dyn crate::db::DbAdapter> = match crate::db::build_adapter(&conn_cfg) {
+        Ok(a) => a,
+        Err(e) => return (
             StatusCode::BAD_GATEWAY,
             Json(serde_json::json!({ "error": format!("Connection failed: {e}") })),
         )
             .into_response(),
-        Ok(adapter) => match adapter.query(&body.query, max_rows).await {
-            Ok(result) => Json(result).into_response(),
-            Err(e) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": format!("Query failed: {e}") })),
-            )
-                .into_response(),
-        },
+    };
+    match adapter.query(&body.query, max_rows).await {
+        Ok(result) => Json(result).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("Query failed: {e}") })),
+        )
+            .into_response(),
     }
 }
 
