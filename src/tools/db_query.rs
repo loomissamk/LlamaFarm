@@ -5,16 +5,35 @@ use async_trait::async_trait;
 use serde_json::json;
 
 /// Execute a query against a configured database connection.
-///
-/// SQL databases: pass a SQL SELECT statement.
-/// MongoDB: pass a JSON object with `collection`, optional `filter`, and optional `limit`.
 pub struct DbQueryTool {
     connections: Vec<DbConnectionConfig>,
+    description: String,
 }
 
 impl DbQueryTool {
     pub fn new(connections: Vec<DbConnectionConfig>) -> Self {
-        Self { connections }
+        let desc = Self::build_description(&connections);
+        Self { connections, description: desc }
+    }
+
+    fn build_description(connections: &[DbConnectionConfig]) -> String {
+        use crate::config::DbDriver;
+        let mut parts: Vec<String> = connections.iter().map(|c| {
+            match c.driver {
+                DbDriver::Mongodb => format!(
+                    "'{}' (MongoDB): pass JSON — e.g. {{\"collection\":\"Papers\",\"filter\":{{\"categories\":\"cs.LG\"}},\"limit\":5}}",
+                    c.name
+                ),
+                DbDriver::Sqlite | DbDriver::Postgres | DbDriver::Mysql => format!(
+                    "'{}' (SQL): pass a SELECT statement — e.g. SELECT * FROM table LIMIT 10",
+                    c.name
+                ),
+            }
+        }).collect();
+        format!(
+            "Run a query against a database. NEVER use SQL for MongoDB connections. {}",
+            parts.join(". ")
+        )
     }
 
     fn find_conn(&self, name: &str) -> Option<&DbConnectionConfig> {
@@ -29,10 +48,7 @@ impl Tool for DbQueryTool {
     }
 
     fn description(&self) -> &str {
-        "Run a query against a configured database connection. \
-         For SQL databases (sqlite, postgres), pass a SQL SELECT statement. \
-         For MongoDB, pass a JSON object: {\"collection\": \"...\", \"filter\": {...}, \"limit\": N}. \
-         Use db_schema first to discover available tables/collections and their columns."
+        &self.description
     }
 
     fn parameters_schema(&self) -> serde_json::Value {
@@ -59,7 +75,7 @@ impl Tool for DbQueryTool {
                 },
                 "query": {
                     "type": "string",
-                    "description": "SQL SELECT statement (sqlite/postgres), or MongoDB JSON: {\"collection\":\"...\",\"filter\":{...},\"limit\":N}"
+                    "description": "For MongoDB: JSON object {\"collection\":\"Papers\",\"filter\":{\"categories\":\"cs.LG\"},\"limit\":5}. For SQL: SELECT statement. Do NOT use SQL for MongoDB connections."
                 },
                 "max_rows": {
                     "type": "integer",
@@ -99,14 +115,24 @@ impl Tool for DbQueryTool {
             }
         };
 
-        let query = match args["query"].as_str() {
-            Some(q) if !q.trim().is_empty() => q,
-            _ => {
-                return Ok(ToolResult {
+        // Accept query from "query" key, or fall back to any non-empty string value in args
+        // (handles models that pass SQL/JSON under alternate key names like "hint", "sql", etc.)
+        let query = {
+            let from_query = args["query"].as_str().filter(|s| !s.trim().is_empty());
+            let fallback = from_query.or_else(|| {
+                args.as_object().and_then(|m| {
+                    m.values()
+                        .filter_map(|v| v.as_str())
+                        .find(|s| !s.trim().is_empty())
+                })
+            });
+            match fallback {
+                Some(q) => q,
+                None => return Ok(ToolResult {
                     success: false,
                     output: String::new(),
-                    error: Some("Missing or empty 'query' parameter".into()),
-                })
+                    error: Some("Missing or empty 'query' parameter. For MongoDB use JSON: {\"collection\":\"Papers\",\"filter\":{},\"limit\":5}".into()),
+                }),
             }
         };
 

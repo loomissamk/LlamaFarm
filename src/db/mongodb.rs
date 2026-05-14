@@ -110,9 +110,12 @@ impl DbAdapter for MongoAdapter {
     /// ```
     /// All fields except `collection` are optional.
     async fn query(&self, query_str: &str, max_rows: usize) -> Result<QueryResult> {
-        let q: Value = serde_json::from_str(query_str).map_err(|e| {
+        let q: Value = serde_json::from_str(query_str).map_err(|_| {
             anyhow::anyhow!(
-                "MongoDB query must be JSON — e.g. {{\"collection\":\"Papers\",\"filter\":{{}}}} — parse error: {e}"
+                "This is a MongoDB connection — you must pass JSON, not SQL.\n\
+                 Correct format: {{\"collection\":\"Papers\",\"filter\":{{\"categories\":\"cs.LG\"}},\"limit\":5}}\n\
+                 You passed: {}",
+                if query_str.len() > 120 { &query_str[..120] } else { query_str }
             )
         })?;
 
