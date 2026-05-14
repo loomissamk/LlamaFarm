@@ -177,8 +177,9 @@ export default function DatabasePage() {
     getDbConnections()
       .then((r) => {
         setConnections(r.connections);
-        if (r.connections.length > 0) {
-          setActiveConn(r.connections[0].name);
+        const first = r.connections[0];
+        if (first) {
+          setActiveConn(first.name);
         }
       })
       .catch((e) => setConnsError(String(e)))
