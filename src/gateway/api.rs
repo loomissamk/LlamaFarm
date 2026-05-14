@@ -3632,6 +3632,131 @@ fn hydrate_config_for_save(
     incoming
 }
 
+// ── Database explorer API ─────────────────────────────────────────────────────
+
+/// GET /api/db/connections — list configured DB connections (no URIs exposed).
+pub async fn handle_api_db_connections(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Err(e) = require_auth(&state, &headers) {
+        return e.into_response();
+    }
+
+    let config = state.config.lock().clone();
+    let connections: Vec<serde_json::Value> = config
+        .db_connections
+        .iter()
+        .map(|c| {
+            serde_json::json!({
+                "name": c.name,
+                "driver": format!("{:?}", c.driver).to_lowercase(),
+                "database": c.database,
+                "read_only": c.read_only,
+                "max_rows": c.max_rows,
+                "label": c.label.as_deref().unwrap_or(&c.name),
+            })
+        })
+        .collect();
+
+    Json(serde_json::json!({ "connections": connections })).into_response()
+}
+
+/// GET /api/db/{name}/schema — fetch schema for a named connection.
+pub async fn handle_api_db_schema(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Err(e) = require_auth(&state, &headers) {
+        return e.into_response();
+    }
+
+    let config = state.config.lock().clone();
+    let conn_cfg = match config.db_connections.iter().find(|c| c.name == name) {
+        Some(c) => c.clone(),
+        None => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": format!("Unknown connection '{name}'") })),
+            )
+                .into_response()
+        }
+    };
+
+    match crate::db::build_adapter(&conn_cfg) {
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": format!("Connection failed: {e}") })),
+        )
+            .into_response(),
+        Ok(adapter) => match adapter.schema().await {
+            Ok(schema) => Json(schema).into_response(),
+            Err(e) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("Schema fetch failed: {e}") })),
+            )
+                .into_response(),
+        },
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct DbQueryBody {
+    pub query: String,
+    pub max_rows: Option<usize>,
+}
+
+/// POST /api/db/{name}/query — execute a query on a named connection.
+pub async fn handle_api_db_query(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<DbQueryBody>,
+) -> impl IntoResponse {
+    if let Err(e) = require_auth(&state, &headers) {
+        return e.into_response();
+    }
+
+    if body.query.trim().is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "query must not be empty" })),
+        )
+            .into_response();
+    }
+
+    let config = state.config.lock().clone();
+    let conn_cfg = match config.db_connections.iter().find(|c| c.name == name) {
+        Some(c) => c.clone(),
+        None => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": format!("Unknown connection '{name}'") })),
+            )
+                .into_response()
+        }
+    };
+
+    let max_rows = body.max_rows.unwrap_or(conn_cfg.max_rows).min(conn_cfg.max_rows);
+
+    match crate::db::build_adapter(&conn_cfg) {
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": format!("Connection failed: {e}") })),
+        )
+            .into_response(),
+        Ok(adapter) => match adapter.query(&body.query, max_rows).await {
+            Ok(result) => Json(result).into_response(),
+            Err(e) => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": format!("Query failed: {e}") })),
+            )
+                .into_response(),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

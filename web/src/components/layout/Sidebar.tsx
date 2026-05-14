@@ -12,6 +12,7 @@ import {
   Settings,
   Activity,
   Stethoscope,
+  Database,
 } from 'lucide-react';
 import { t } from '@/lib/i18n';
 
@@ -23,6 +24,7 @@ const navItems = [
   { to: '/cron', icon: Clock, labelKey: 'nav.cron' },
   { to: '/integrations', icon: Puzzle, labelKey: 'nav.integrations' },
   { to: '/memory', icon: Brain, labelKey: 'nav.memory' },
+  { to: '/database', icon: Database, labelKey: 'nav.database' },
   { to: '/workspace', icon: FolderOpen, labelKey: 'nav.workspace' },
   { to: '/workspace/prompts', icon: BookText, labelKey: 'nav.prompts' },
   { to: '/config', icon: Settings, labelKey: 'nav.config' },

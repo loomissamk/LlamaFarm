@@ -19,6 +19,9 @@ import type {
   WorkspaceFileResponse,
   WorkspacePathCreateResponse,
   WorkspacePathDeleteResponse,
+  DbConnectionsResponse,
+  DbSchema,
+  DbQueryResult,
 } from '../types/api';
 import { clearToken, getToken, setToken } from './auth';
 
@@ -480,6 +483,29 @@ export function getCost(): Promise<CostSummary> {
   return apiFetch<CostSummary | { cost: CostSummary }>('/api/cost').then((data) =>
     unwrapField(data, 'cost'),
   );
+}
+
+// ---------------------------------------------------------------------------
+// Database Explorer
+// ---------------------------------------------------------------------------
+
+export function getDbConnections(): Promise<DbConnectionsResponse> {
+  return apiFetch<DbConnectionsResponse>('/api/db/connections');
+}
+
+export function getDbSchema(name: string): Promise<DbSchema> {
+  return apiFetch<DbSchema>(`/api/db/${encodeURIComponent(name)}/schema`);
+}
+
+export function runDbQuery(
+  name: string,
+  query: string,
+  maxRows?: number,
+): Promise<DbQueryResult> {
+  return apiFetch<DbQueryResult>(`/api/db/${encodeURIComponent(name)}/query`, {
+    method: 'POST',
+    body: JSON.stringify({ query, max_rows: maxRows }),
+  });
 }
 
 // ---------------------------------------------------------------------------

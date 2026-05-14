@@ -17,6 +17,9 @@
 
 pub mod agents_ipc;
 pub mod apply_patch;
+pub mod arxiv_search;
+pub mod db_query;
+pub mod db_schema;
 pub mod browser;
 pub mod browser_open;
 pub mod cli_discovery;
@@ -71,6 +74,9 @@ pub mod web_fetch;
 pub mod web_search_tool;
 
 pub use apply_patch::ApplyPatchTool;
+pub use arxiv_search::ArxivSearchTool;
+pub use db_query::DbQueryTool;
+pub use db_schema::DbSchemaTool;
 pub use browser::{BrowserTool, ComputerUseConfig};
 pub use browser_open::BrowserOpenTool;
 pub use composio::ComposioTool;
@@ -456,6 +462,23 @@ pub fn all_tools_with_runtime_and_federation(
 
     // PDF extraction (feature-gated at compile time via rag-pdf)
     tool_arcs.push(Arc::new(PdfReadTool::new(security.clone())));
+
+    // arXiv semantic search (requires Qdrant populated via arxiv_to_qdrant.py)
+    if root_config.arxiv_rag.enabled {
+        tool_arcs.push(Arc::new(ArxivSearchTool::new(
+            &root_config.arxiv_rag.qdrant_url,
+            &root_config.arxiv_rag.embed_url,
+            &root_config.arxiv_rag.embed_model,
+            &root_config.arxiv_rag.collection,
+        )));
+    }
+
+    // Generic database explorer tools (db_schema + db_query)
+    if !root_config.db_connections.is_empty() {
+        let conns = root_config.db_connections.clone();
+        tool_arcs.push(Arc::new(DbSchemaTool::new(conns.clone())));
+        tool_arcs.push(Arc::new(DbQueryTool::new(conns)));
+    }
 
     // Vision tools are always available
     tool_arcs.push(Arc::new(ScreenshotTool::new(security.clone())));

@@ -76,6 +76,25 @@ services:
       retries: 3
       start_period: 1800s
 
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: Qdrant
+    restart: unless-stopped
+    environment:
+      - QDRANT__SERVICE__GRPC_PORT=6334
+    volumes:
+      - qdrant-data:/qdrant/storage
+    # Expose REST port to LAN so the ingest script on the host can reach it.
+    # Change HOST_BIND_IP to 127.0.0.1 to lock it to localhost only.
+    ports:
+      - "${HOST_BIND_IP:-0.0.0.0}:${QDRANT_PORT:-6333}:6333"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:6333/ >/dev/null"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
   open-webui:
     image: ghcr.io/open-webui/open-webui:main
     container_name: OpenWebUI
@@ -95,3 +114,5 @@ volumes:
     name: llamafarm-bundle-data
   open-webui-data:
     name: open-webui-data
+  qdrant-data:
+    name: qdrant-data

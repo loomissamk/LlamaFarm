@@ -41,6 +41,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod agent;
 pub(crate) mod approval;
+pub mod db;
 pub mod bakeoff;
 pub mod capability;
 pub(crate) mod auth;

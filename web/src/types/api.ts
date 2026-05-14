@@ -302,3 +302,42 @@ export interface WsMessage {
   delegate_agent?: string;
   task_id?: string;
 }
+
+// ── Database Explorer ─────────────────────────────────────────────────────────
+
+export interface DbConnection {
+  name: string;
+  driver: 'sqlite' | 'postgres' | 'mysql' | 'mongodb';
+  database: string | null;
+  read_only: boolean;
+  max_rows: number;
+  label: string;
+}
+
+export interface DbColumnInfo {
+  name: string;
+  data_type: string;
+}
+
+export interface DbTableInfo {
+  name: string;
+  columns: DbColumnInfo[];
+  kind: 'table' | 'view' | 'collection';
+}
+
+export interface DbSchema {
+  driver: string;
+  database: string | null;
+  tables: DbTableInfo[];
+}
+
+export interface DbQueryResult {
+  columns: string[];
+  rows: any[][];
+  row_count: number;
+  truncated: boolean;
+}
+
+export interface DbConnectionsResponse {
+  connections: DbConnection[];
+}

@@ -282,6 +282,113 @@ pub struct Config {
     /// - `Some(false)`: force vision support off
     #[serde(default)]
     pub model_support_vision: Option<bool>,
+
+    /// arXiv semantic search configuration (`[arxiv_rag]`).
+    #[serde(default)]
+    pub arxiv_rag: ArxivRagConfig,
+
+    /// Generic database connections for the explorer tab and db_query/db_schema tools.
+    /// Each entry is a named connection reachable from the DB Explorer UI and LLM tools.
+    ///
+    /// Example:
+    /// ```toml
+    /// [[db_connections]]
+    /// name = "arxiv"
+    /// driver = "mongodb"
+    /// uri = "mongodb://192.168.1.176:27017"
+    /// database = "ArXivDB"
+    /// read_only = true
+    /// ```
+    #[serde(default)]
+    pub db_connections: Vec<DbConnectionConfig>,
+}
+
+/// arXiv semantic search RAG configuration (`[arxiv_rag]` section).
+///
+/// Enables the `arxiv_search` tool which queries a Qdrant collection pre-populated
+/// by the `arxiv_to_qdrant.py` ingest script against ArXivDB.Papers on the NAS.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ArxivRagConfig {
+    /// Enable the arxiv_search tool. Requires Qdrant populated with paper embeddings.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Qdrant server URL (Docker service name resolves within the bundle network).
+    #[serde(default = "default_arxiv_qdrant_url")]
+    pub qdrant_url: String,
+    /// Ollama base URL for generating query embeddings via /v1/embeddings.
+    #[serde(default = "default_arxiv_embed_url")]
+    pub embed_url: String,
+    /// Embedding model name — must match the model used during ingest.
+    #[serde(default = "default_arxiv_embed_model")]
+    pub embed_model: String,
+    /// Qdrant collection name for the arXiv paper index.
+    #[serde(default = "default_arxiv_collection")]
+    pub collection: String,
+}
+
+fn default_arxiv_qdrant_url() -> String {
+    "http://qdrant:6333".to_string()
+}
+fn default_arxiv_embed_url() -> String {
+    "http://127.0.0.1:11434".to_string()
+}
+fn default_arxiv_embed_model() -> String {
+    "nomic-embed-text".to_string()
+}
+fn default_arxiv_collection() -> String {
+    "arxiv_papers".to_string()
+}
+
+impl Default for ArxivRagConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            qdrant_url: default_arxiv_qdrant_url(),
+            embed_url: default_arxiv_embed_url(),
+            embed_model: default_arxiv_embed_model(),
+            collection: default_arxiv_collection(),
+        }
+    }
+}
+
+/// Database driver type for the generic DB explorer.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DbDriver {
+    Sqlite,
+    Postgres,
+    Mysql,
+    Mongodb,
+}
+
+/// A named database connection for the DB Explorer tab and `db_query`/`db_schema` LLM tools.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct DbConnectionConfig {
+    /// Unique name used to reference this connection (e.g. "arxiv", "local_sqlite").
+    pub name: String,
+    /// Database driver: sqlite, postgres, mysql, or mongodb.
+    pub driver: DbDriver,
+    /// Connection URI. Examples:
+    ///   sqlite: /path/to/db.sqlite3
+    ///   postgres: postgres://user:pass@host:5432/dbname
+    ///   mongodb: mongodb://host:27017
+    pub uri: String,
+    /// For MongoDB: which database to use (required). Ignored for SQL drivers.
+    #[serde(default)]
+    pub database: Option<String>,
+    /// Restrict to read-only queries (SELECT/EXPLAIN for SQL, find for MongoDB).
+    #[serde(default = "default_true")]
+    pub read_only: bool,
+    /// Maximum number of rows returned per query. Default: 500.
+    #[serde(default = "default_db_max_rows")]
+    pub max_rows: usize,
+    /// Optional human-readable label shown in the UI. Falls back to `name`.
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+fn default_db_max_rows() -> usize {
+    500
 }
 
 /// Named provider profile definition compatible with Codex app-server style config.

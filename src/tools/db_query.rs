@@ -1,0 +1,220 @@
+use super::traits::{Tool, ToolResult};
+use crate::config::DbConnectionConfig;
+use crate::db::build_adapter;
+use async_trait::async_trait;
+use serde_json::json;
+
+/// Execute a query against a configured database connection.
+///
+/// SQL databases: pass a SQL SELECT statement.
+/// MongoDB: pass a JSON object with `collection`, optional `filter`, and optional `limit`.
+pub struct DbQueryTool {
+    connections: Vec<DbConnectionConfig>,
+}
+
+impl DbQueryTool {
+    pub fn new(connections: Vec<DbConnectionConfig>) -> Self {
+        Self { connections }
+    }
+
+    fn find_conn(&self, name: &str) -> Option<&DbConnectionConfig> {
+        self.connections.iter().find(|c| c.name == name)
+    }
+}
+
+#[async_trait]
+impl Tool for DbQueryTool {
+    fn name(&self) -> &str {
+        "db_query"
+    }
+
+    fn description(&self) -> &str {
+        "Run a query against a configured database connection. \
+         For SQL databases (sqlite, postgres), pass a SQL SELECT statement. \
+         For MongoDB, pass a JSON object: {\"collection\": \"...\", \"filter\": {...}, \"limit\": N}. \
+         Use db_schema first to discover available tables/collections and their columns."
+    }
+
+    fn parameters_schema(&self) -> serde_json::Value {
+        let names: Vec<String> = self.connections.iter().map(|c| c.name.clone()).collect();
+        json!({
+            "type": "object",
+            "properties": {
+                "connection": {
+                    "type": "string",
+                    "description": "Name of the database connection to query",
+                    "enum": names
+                },
+                "query": {
+                    "type": "string",
+                    "description": "SQL SELECT statement, or MongoDB JSON query object"
+                },
+                "max_rows": {
+                    "type": "integer",
+                    "description": "Maximum rows to return (default: connection's max_rows setting)"
+                }
+            },
+            "required": ["connection", "query"]
+        })
+    }
+
+    fn is_read_only(&self) -> bool {
+        self.connections.iter().all(|c| c.read_only)
+    }
+
+    async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {
+        let conn_name = match args["connection"].as_str() {
+            Some(n) if !n.is_empty() => n,
+            _ => {
+                return Ok(ToolResult {
+                    success: false,
+                    output: String::new(),
+                    error: Some("Missing 'connection' parameter".into()),
+                })
+            }
+        };
+
+        let query = match args["query"].as_str() {
+            Some(q) if !q.trim().is_empty() => q,
+            _ => {
+                return Ok(ToolResult {
+                    success: false,
+                    output: String::new(),
+                    error: Some("Missing or empty 'query' parameter".into()),
+                })
+            }
+        };
+
+        let conn_cfg = match self.find_conn(conn_name) {
+            Some(c) => c,
+            None => {
+                let available: Vec<&str> = self.connections.iter().map(|c| c.name.as_str()).collect();
+                return Ok(ToolResult {
+                    success: false,
+                    output: String::new(),
+                    error: Some(format!(
+                        "Unknown connection '{}'. Available: {}",
+                        conn_name,
+                        available.join(", ")
+                    )),
+                });
+            }
+        };
+
+        let max_rows = args["max_rows"]
+            .as_u64()
+            .map(|v| v as usize)
+            .unwrap_or(conn_cfg.max_rows)
+            .min(conn_cfg.max_rows);
+
+        let adapter = match build_adapter(conn_cfg) {
+            Ok(a) => a,
+            Err(e) => {
+                return Ok(ToolResult {
+                    success: false,
+                    output: String::new(),
+                    error: Some(format!("Failed to connect to '{}': {e}", conn_cfg.name)),
+                })
+            }
+        };
+
+        match adapter.query(query, max_rows).await {
+            Ok(result) => {
+                if result.row_count == 0 {
+                    return Ok(ToolResult {
+                        success: true,
+                        output: "Query returned no rows.".into(),
+                        error: None,
+                    });
+                }
+
+                let mut out = format!(
+                    "Query returned {} row{}{} from '{}':\n\n",
+                    result.row_count,
+                    if result.row_count == 1 { "" } else { "s" },
+                    if result.truncated { " (truncated)" } else { "" },
+                    conn_name
+                );
+
+                // Header row
+                out.push_str(&result.columns.join(" | "));
+                out.push('\n');
+                out.push_str(&"-".repeat(out.lines().last().map(|l| l.len()).unwrap_or(40)));
+                out.push('\n');
+
+                for row in &result.rows {
+                    let cells: Vec<String> = row
+                        .iter()
+                        .map(|v| match v {
+                            serde_json::Value::Null => "NULL".to_string(),
+                            serde_json::Value::String(s) => {
+                                if s.len() > 200 {
+                                    format!("{}…", &s[..200])
+                                } else {
+                                    s.clone()
+                                }
+                            }
+                            other => other.to_string(),
+                        })
+                        .collect();
+                    out.push_str(&cells.join(" | "));
+                    out.push('\n');
+                }
+
+                Ok(ToolResult {
+                    success: true,
+                    output: out,
+                    error: None,
+                })
+            }
+            Err(e) => Ok(ToolResult {
+                success: false,
+                output: String::new(),
+                error: Some(format!("Query failed on '{}': {e}", conn_name)),
+            }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{DbConnectionConfig, DbDriver};
+
+    fn make_tool() -> DbQueryTool {
+        DbQueryTool::new(vec![DbConnectionConfig {
+            name: "test".into(),
+            driver: DbDriver::Sqlite,
+            uri: ":memory:".into(),
+            database: None,
+            read_only: false,
+            max_rows: 100,
+            label: None,
+        }])
+    }
+
+    #[test]
+    fn tool_name() {
+        assert_eq!(make_tool().name(), "db_query");
+    }
+
+    #[tokio::test]
+    async fn missing_connection_returns_error() {
+        let tool = make_tool();
+        let result = tool
+            .execute(json!({"connection": "nope", "query": "SELECT 1"}))
+            .await
+            .unwrap();
+        assert!(!result.success);
+    }
+
+    #[tokio::test]
+    async fn missing_query_returns_error() {
+        let tool = make_tool();
+        let result = tool
+            .execute(json!({"connection": "test", "query": ""}))
+            .await
+            .unwrap();
+        assert!(!result.success);
+    }
+}

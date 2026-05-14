@@ -473,3 +473,35 @@ allowed_tools = [
   "web_fetch",
 ]
 max_iterations = 32
+
+
+# ── arXiv RAG ──────────────────────────────────────────────────────────────────
+# Semantic search over the local arXiv corpus stored in Qdrant.
+# Set enabled = true after running scripts/arxiv_to_qdrant.py to populate the index.
+[arxiv_rag]
+enabled = false
+qdrant_url = "http://qdrant:6333"
+embed_url = "http://127.0.0.1:11434"
+embed_model = "nomic-embed-text"
+collection = "arxiv_papers"
+
+
+# ── Database Explorer ──────────────────────────────────────────────────────────
+# Add one [[db_connections]] block per database.
+# Supported drivers: sqlite, postgres, mongodb  (mysql coming soon)
+# These connections appear in the Database tab and are available to the LLM via
+# the db_schema and db_query tools.
+#
+# [[db_connections]]
+# name     = "arxiv"
+# driver   = "mongodb"
+# uri      = "mongodb://192.168.1.176:27017"
+# database = "ArXivDB"
+# read_only = true
+# max_rows  = 200
+#
+# [[db_connections]]
+# name     = "local"
+# driver   = "sqlite"
+# uri      = "/llamafarm-data/local.db"
+# read_only = false

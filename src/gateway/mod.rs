@@ -925,6 +925,10 @@ pub async fn run_gateway(host: &str, port: u16, config: Config) -> Result<()> {
             "/federation/tasks/{task_id}/cancel",
             post(api::handle_federation_task_cancel),
         )
+        // ── Database explorer ──
+        .route("/api/db/connections", get(api::handle_api_db_connections))
+        .route("/api/db/{name}/schema", get(api::handle_api_db_schema))
+        .route("/api/db/{name}/query", post(api::handle_api_db_query))
         // ── SSE event stream ──
         .route("/api/events", get(sse::handle_sse_events))
         // ── WebSocket agent chat ──

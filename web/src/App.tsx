@@ -12,6 +12,7 @@ import Logs from './pages/Logs';
 import Doctor from './pages/Doctor';
 import WorkspaceFiles from './pages/WorkspaceFiles';
 import WorkspacePrompts from './pages/WorkspacePrompts';
+import DatabasePage from './pages/Database';
 
 export default function App() {
   return (
@@ -26,6 +27,7 @@ export default function App() {
         <Route path="/memory" element={<Memory />} />
         <Route path="/workspace" element={<WorkspaceFiles />} />
         <Route path="/workspace/prompts" element={<WorkspacePrompts />} />
+        <Route path="/database" element={<DatabasePage />} />
         <Route path="/config" element={<Config />} />
         <Route path="/models" element={<Navigate to="/integrations" replace />} />
         <Route path="/cost" element={<Navigate to="/integrations" replace />} />
