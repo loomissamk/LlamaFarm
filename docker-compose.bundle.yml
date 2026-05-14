@@ -89,7 +89,7 @@ services:
     ports:
       - "${HOST_BIND_IP:-0.0.0.0}:${QDRANT_PORT:-6333}:6333"
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:6333/ >/dev/null 2>&1"]
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/6333' 2>/dev/null"]
       interval: 30s
       timeout: 10s
       retries: 3
