@@ -545,6 +545,8 @@ async fn run_quick_setup_with_home(
         transcription: crate::config::TranscriptionConfig::default(),
         agents_ipc: crate::config::AgentsIpcConfig::default(),
         model_support_vision: None,
+        arxiv_rag: Default::default(),
+        db_connections: Vec::new(),
     };
 
     config.save().await?;

@@ -5264,6 +5264,8 @@ impl Default for Config {
             transcription: TranscriptionConfig::default(),
             agents_ipc: AgentsIpcConfig::default(),
             model_support_vision: None,
+            arxiv_rag: ArxivRagConfig::default(),
+            db_connections: Vec::new(),
         }
     }
 }
