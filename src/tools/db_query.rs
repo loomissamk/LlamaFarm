@@ -21,17 +21,23 @@ impl DbQueryTool {
         let mut parts: Vec<String> = connections.iter().map(|c| {
             match c.driver {
                 DbDriver::Mongodb => format!(
-                    "'{}' (MongoDB): pass JSON — e.g. {{\"collection\":\"Papers\",\"filter\":{{\"categories\":\"cs.LG\"}},\"limit\":5}}",
-                    c.name
+                    "'{}' (MongoDB/{}): JSON with fields: collection (required), filter, projection, sort, limit. \
+                     ALWAYS include projection to avoid fetching huge text fields. \
+                     Categories are stored as strings like \"['cs.AI', 'cs.LG']\" — use $regex to match. \
+                     Example: {{\"collection\":\"Papers\",\"filter\":{{\"categories\":{{\"$regex\":\"cs.AI\"}}}},\
+                     \"projection\":{{\"title\":1,\"abstract\":1,\"categories\":1,\"_id\":0}},\
+                     \"sort\":{{\"_id\":-1}},\"limit\":5}}",
+                    c.name,
+                    c.database.as_deref().unwrap_or("db")
                 ),
                 DbDriver::Sqlite | DbDriver::Postgres | DbDriver::Mysql => format!(
-                    "'{}' (SQL): pass a SELECT statement — e.g. SELECT * FROM table LIMIT 10",
+                    "'{}' (SQL): pass a SELECT statement — e.g. SELECT col1, col2 FROM schema.table LIMIT 10",
                     c.name
                 ),
             }
         }).collect();
         format!(
-            "Run a query against a database. NEVER use SQL for MongoDB connections. {}",
+            "Run a query against a database. NEVER use SQL syntax for MongoDB connections. {}",
             parts.join(". ")
         )
     }

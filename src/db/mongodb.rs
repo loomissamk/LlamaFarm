@@ -106,14 +106,23 @@ impl DbAdapter for MongoAdapter {
 
     /// Query format (JSON string):
     /// ```json
-    /// {"collection": "Papers", "filter": {"categories": "cs.AI"}, "limit": 10}
+    /// {
+    ///   "collection": "Papers",
+    ///   "filter": {"categories": {"$regex": "cs.AI"}},
+    ///   "projection": {"title": 1, "abstract": 1, "_id": 0},
+    ///   "sort": {"_id": -1},
+    ///   "limit": 5
+    /// }
     /// ```
     /// All fields except `collection` are optional.
+    /// Use `projection` to select only needed fields — avoids returning huge `text` fields.
+    /// Use `sort: {"_id": -1}` to get newest documents first.
     async fn query(&self, query_str: &str, max_rows: usize) -> Result<QueryResult> {
         let q: Value = serde_json::from_str(query_str).map_err(|_| {
             anyhow::anyhow!(
                 "This is a MongoDB connection — you must pass JSON, not SQL.\n\
-                 Correct format: {{\"collection\":\"Papers\",\"filter\":{{\"categories\":\"cs.LG\"}},\"limit\":5}}\n\
+                 Correct format: {{\"collection\":\"Papers\",\"filter\":{{\"categories\":{{\"$regex\":\"cs.LG\"}}}},\
+                 \"projection\":{{\"title\":1,\"abstract\":1,\"_id\":0}},\"sort\":{{\"_id\":-1}},\"limit\":5}}\n\
                  You passed: {}",
                 if query_str.len() > 120 { &query_str[..120] } else { query_str }
             )
@@ -157,7 +166,21 @@ impl DbAdapter for MongoAdapter {
             .map(|v| v.min(max_rows as u64))
             .unwrap_or(max_rows as u64) as i64;
 
-        let mut cursor = coll.find(filter).limit(limit).await?;
+        // Build find options: projection, sort, timeout.
+        let mut find_opts = mongodb::options::FindOptions::default();
+        find_opts.limit = Some(limit);
+        // 15-second server-side timeout prevents full-collection scans from hanging.
+        find_opts.max_time = Some(std::time::Duration::from_secs(15));
+
+        if let Some(proj) = q.get("projection").and_then(|p| bson::to_bson(p).ok()).and_then(|b| b.as_document().cloned()) {
+            find_opts.projection = Some(proj);
+        }
+
+        if let Some(sort) = q.get("sort").and_then(|s| bson::to_bson(s).ok()).and_then(|b| b.as_document().cloned()) {
+            find_opts.sort = Some(sort);
+        }
+
+        let mut cursor = coll.find(filter).with_options(find_opts).await?;
         let mut docs: Vec<bson::Document> = Vec::new();
 
         while let Some(result) = cursor.next().await {
@@ -173,8 +196,14 @@ impl DbAdapter for MongoAdapter {
             });
         }
 
-        // Build column list from first document's keys
-        let columns: Vec<String> = docs[0].keys().cloned().collect();
+        // Build column list from first document's keys.
+        // Exclude the raw 'text' field if not explicitly projected — it can be megabytes.
+        let has_explicit_projection = q.get("projection").is_some();
+        let columns: Vec<String> = docs[0]
+            .keys()
+            .filter(|k| has_explicit_projection || *k != "text")
+            .cloned()
+            .collect();
         let row_data: Vec<Vec<Value>> =
             docs.iter().map(|doc| doc_to_row(doc, &columns)).collect();
         let row_count = row_data.len();
