@@ -22,8 +22,9 @@ impl Tool for DbSchemaTool {
     }
 
     fn description(&self) -> &str {
-        "Retrieve the schema of a configured database connection. \
-         Returns tables/collections with their columns and types. \
+        "Retrieve the schema (tables/collections and columns) for configured database connections. \
+         Omit 'connection' to get schemas for ALL connections at once — do this first to discover \
+         what data is available. Specify a connection name to inspect just one. \
          Run this before db_query to understand the available data structure."
     }
 
@@ -41,29 +42,19 @@ impl Tool for DbSchemaTool {
                 )
             })
             .collect();
-        let only_one = names.len() == 1;
-        let mut schema = json!({
+        json!({
             "type": "object",
             "properties": {
                 "connection": {
                     "type": "string",
                     "description": format!(
-                        "Name of the database connection. Available: {}{}",
-                        descs.join(", "),
-                        if only_one {
-                            format!(" — use \"{}\"", names[0])
-                        } else {
-                            String::new()
-                        }
+                        "Name of a specific connection to inspect. Omit to get all schemas at once. Available: {}",
+                        descs.join(", ")
                     ),
                     "enum": names
                 }
             }
-        });
-        if !only_one {
-            schema["required"] = json!(["connection"]);
-        }
-        schema
+        })
     }
 
     fn is_read_only(&self) -> bool {
@@ -71,26 +62,60 @@ impl Tool for DbSchemaTool {
     }
 
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {
-        let conn_name = match args["connection"].as_str() {
-            Some(n) if !n.is_empty() => n,
-            _ => {
-                if self.connections.len() == 1 {
-                    self.connections[0].name.as_str()
-                } else {
-                    let available: Vec<&str> =
-                        self.connections.iter().map(|c| c.name.as_str()).collect();
-                    return Ok(ToolResult {
-                        success: false,
-                        output: String::new(),
-                        error: Some(format!(
-                            "Missing 'connection' parameter. Available: {}",
-                            available.join(", ")
-                        )),
-                    });
+        let conn_name = args["connection"].as_str().filter(|n| !n.is_empty());
+
+        // No connection specified — return schemas for all connections at once.
+        if conn_name.is_none() {
+            if self.connections.is_empty() {
+                return Ok(ToolResult {
+                    success: false,
+                    output: String::new(),
+                    error: Some("No database connections configured.".to_string()),
+                });
+            }
+            let mut all_out = String::new();
+            let mut any_error = false;
+            for conn_cfg in &self.connections {
+                all_out.push_str(&format!(
+                    "=== {} ({}{}) ===\n",
+                    conn_cfg.name,
+                    conn_cfg.label.as_deref().unwrap_or(conn_cfg.name.as_str()),
+                    conn_cfg.database.as_deref().map(|d| format!(" / db:{d}")).unwrap_or_default(),
+                ));
+                match build_adapter(conn_cfg) {
+                    Err(e) => {
+                        all_out.push_str(&format!("  [connect error: {e}]\n\n"));
+                        any_error = true;
+                    }
+                    Ok(adapter) => match adapter.schema().await {
+                        Err(e) => {
+                            all_out.push_str(&format!("  [schema error: {e}]\n\n"));
+                            any_error = true;
+                        }
+                        Ok(schema) => {
+                            if schema.tables.is_empty() {
+                                all_out.push_str("  No tables or collections found.\n\n");
+                            } else {
+                                for table in &schema.tables {
+                                    all_out.push_str(&format!("  {} ({}):\n", table.name, table.kind));
+                                    for col in &table.columns {
+                                        all_out.push_str(&format!("    {} {}\n", col.name, col.data_type));
+                                    }
+                                }
+                                all_out.push('\n');
+                            }
+                        }
+                    },
                 }
             }
-        };
+            return Ok(ToolResult {
+                success: !any_error,
+                output: all_out,
+                error: None,
+            });
+        }
 
+        let conn_name = conn_name.unwrap();
         let conn_cfg = match self.connections.iter().find(|c| c.name == conn_name) {
             Some(c) => c,
             None => {

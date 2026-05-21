@@ -2355,6 +2355,10 @@ pub(crate) async fn run_tool_call_loop(
     let mut last_failure_signature: Option<(String, String)> = None;
     let mut consecutive_same_failure_count: usize = 0;
     let mut prompt_tool_fallback_used = false;
+    // Counts consecutive iterations where ALL tool calls were duplicates (nothing new ran).
+    // After the one-shot retry prompt fails to unstick the model, we hard-exit to avoid
+    // burning the entire context window on the same tool call forever.
+    let mut consecutive_all_duplicate_iterations: usize = 0;
     let bypass_non_cli_approval_for_turn =
         approval.is_some_and(|mgr| channel_name != "cli" && mgr.consume_non_cli_allow_all_once());
     if bypass_non_cli_approval_for_turn {
@@ -3794,11 +3798,39 @@ pub(crate) async fn run_tool_call_loop(
                     .or_else(|| build_post_plan_create_start_prompt(&recent_successful_tool_records));
         }
 
-        let duplicate_only_followthrough = successful_tool_execution_seen
-            && !duplicate_tool_call_retry_used
-            && iteration + 1 < max_iterations
+        let all_tool_calls_were_duplicates = successful_tool_execution_seen
             && duplicate_tool_call_count > 0
             && duplicate_tool_call_count == tool_calls.len();
+
+        if all_tool_calls_were_duplicates {
+            consecutive_all_duplicate_iterations =
+                consecutive_all_duplicate_iterations.saturating_add(1);
+        } else {
+            consecutive_all_duplicate_iterations = 0;
+        }
+
+        // Hard-exit if the model has produced nothing but duplicate tool calls for 2+
+        // consecutive iterations after the one-shot retry prompt already fired.
+        if duplicate_tool_call_retry_used && consecutive_all_duplicate_iterations >= 2 {
+            runtime_trace::record_event(
+                "tool_call_duplicate_hard_exit",
+                Some(channel_name),
+                Some(provider_name),
+                Some(model),
+                Some(&turn_id),
+                Some(false),
+                Some("model stuck in duplicate tool-call loop; hard-exiting turn"),
+                serde_json::json!({
+                    "iteration": iteration + 1,
+                    "consecutive_all_duplicate_iterations": consecutive_all_duplicate_iterations,
+                }),
+            );
+            break;
+        }
+
+        let duplicate_only_followthrough = all_tool_calls_were_duplicates
+            && !duplicate_tool_call_retry_used
+            && iteration + 1 < max_iterations;
         if duplicate_only_followthrough {
             duplicate_tool_call_retry_used = true;
             missing_tool_call_retry_prompt = Some(DUPLICATE_TOOL_CALL_RETRY_PROMPT.to_string());
