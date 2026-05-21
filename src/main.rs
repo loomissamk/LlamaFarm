@@ -83,6 +83,7 @@ mod providers;
 mod runtime;
 mod runtime_logs;
 mod security;
+mod sop;
 mod service;
 mod skillforge;
 mod skills;
@@ -97,7 +98,7 @@ use config::Config;
 // Re-export so binary modules can use crate::<CommandEnum> while keeping a single source of truth.
 pub use llamafarm::{
     ChannelCommands, CronCommands, HardwareCommands, IntegrationCommands, MigrateCommands,
-    PeripheralCommands, ServiceCommands, SkillCommands,
+    PeripheralCommands, ServiceCommands, SopCommands, SkillCommands,
 };
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
@@ -449,6 +450,24 @@ Examples:
     Skills {
         #[command(subcommand)]
         skill_command: SkillCommands,
+    },
+
+    /// Manage Standard Operating Procedures (SOPs)
+    #[command(long_about = "\
+Manage Standard Operating Procedures.
+
+List, validate, and inspect SOPs stored in the workspace sops directory. \
+Each SOP is a directory containing SOP.toml (metadata + triggers) and \
+SOP.md (procedure steps).
+
+Examples:
+  llamafarm sop list
+  llamafarm sop validate
+  llamafarm sop validate --name my-sop
+  llamafarm sop show my-sop")]
+    Sop {
+        #[command(subcommand)]
+        sop_command: SopCommands,
     },
 
     /// Migrate data from other agent runtimes
@@ -1236,6 +1255,8 @@ async fn main() -> Result<()> {
         } => integrations::handle_command(integration_command, &config),
 
         Commands::Skills { skill_command } => skills::handle_command(skill_command, &config),
+
+        Commands::Sop { sop_command } => sop::handle_command(sop_command, &config),
 
         Commands::Migrate { migrate_command } => {
             migration::handle_command(migrate_command, &config).await

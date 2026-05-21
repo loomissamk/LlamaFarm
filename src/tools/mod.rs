@@ -66,6 +66,11 @@ pub mod subagent_list;
 pub mod subagent_manage;
 pub mod subagent_registry;
 pub mod subagent_spawn;
+pub mod sop_advance;
+pub mod sop_approve;
+pub mod sop_execute;
+pub mod sop_list;
+pub mod sop_status;
 pub mod task_plan;
 pub mod traits;
 pub mod url_validation;
@@ -122,6 +127,11 @@ pub use subagent_list::SubAgentListTool;
 pub use subagent_manage::SubAgentManageTool;
 pub use subagent_registry::SubAgentRegistry;
 pub use subagent_spawn::SubAgentSpawnTool;
+pub use sop_advance::SopAdvanceTool;
+pub use sop_approve::SopApproveTool;
+pub use sop_execute::SopExecuteTool;
+pub use sop_list::SopListTool;
+pub use sop_status::SopStatusTool;
 pub use task_plan::TaskPlanTool;
 pub use traits::Tool;
 #[allow(unused_imports)]
@@ -134,9 +144,10 @@ use crate::config::{Config, DelegateAgentConfig};
 use crate::memory::Memory;
 use crate::runtime::{NativeRuntime, RuntimeAdapter};
 use crate::security::{NoopSandbox, Sandbox, SecurityPolicy};
+use crate::sop::{SopAuditLogger, SopEngine, SopMetricsCollector};
 use async_trait::async_trait;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 struct ArcDelegatingTool {
@@ -319,7 +330,7 @@ pub fn all_tools_with_runtime_and_federation(
         Arc::new(CronRunsTool::new(config.clone())),
         Arc::new(MemoryStoreTool::new(memory.clone(), security.clone())),
         Arc::new(MemoryRecallTool::new(memory.clone())),
-        Arc::new(MemoryForgetTool::new(memory, security.clone())),
+        Arc::new(MemoryForgetTool::new(memory.clone(), security.clone())),
         Arc::new(ScheduleTool::new(security.clone(), root_config.clone())),
         Arc::new(TaskPlanTool::new(security.clone())),
         Arc::new(ModelRoutingConfigTool::new(
@@ -336,6 +347,28 @@ pub fn all_tools_with_runtime_and_federation(
             workspace_dir.to_path_buf(),
         )),
     ];
+
+    let sop_engine = Arc::new(Mutex::new(SopEngine::new(config.sop.clone())));
+    let sop_audit = Arc::new(SopAuditLogger::new(memory.clone()));
+    let sop_metrics = Arc::new(SopMetricsCollector::new());
+
+    tool_arcs.push(Arc::new(SopListTool::new(sop_engine.clone())));
+    tool_arcs.push(Arc::new(
+        SopStatusTool::new(sop_engine.clone()).with_collector(sop_metrics.clone()),
+    ));
+    tool_arcs.push(Arc::new(
+        SopExecuteTool::new(sop_engine.clone()).with_audit(sop_audit.clone()),
+    ));
+    tool_arcs.push(Arc::new(
+        SopApproveTool::new(sop_engine.clone())
+            .with_audit(sop_audit.clone())
+            .with_collector(sop_metrics.clone()),
+    ));
+    tool_arcs.push(Arc::new(
+        SopAdvanceTool::new(sop_engine.clone())
+            .with_audit(sop_audit.clone())
+            .with_collector(sop_metrics.clone()),
+    ));
 
     if has_shell_access {
         tool_arcs.push(Arc::new(ShellTool::new_with_syscall_detector_and_sandbox(

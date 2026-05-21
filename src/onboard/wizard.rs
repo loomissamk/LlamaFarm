@@ -2068,6 +2068,12 @@ fn resolve_interactive_onboarding_mode(
     }
 }
 
+const LLAMAFARM_ONBOARD_NONINTERACTIVE: &str = "LLAMAFARM_ONBOARD_NONINTERACTIVE";
+
+fn onboard_should_force_noninteractive() -> bool {
+    std::env::var(LLAMAFARM_ONBOARD_NONINTERACTIVE).is_ok()
+}
+
 fn ensure_onboard_overwrite_allowed(config_path: &Path, force: bool) -> Result<()> {
     if !config_path.exists() {
         return Ok(());
@@ -2082,7 +2088,11 @@ fn ensure_onboard_overwrite_allowed(config_path: &Path, force: bool) -> Result<(
         return Ok(());
     }
 
-    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+    if onboard_should_force_noninteractive()
+        || !std::io::stdin().is_terminal()
+        || !std::io::stdout().is_terminal()
+        || !std::io::stderr().is_terminal()
+    {
         bail!(
             "Refusing to overwrite existing config at {} in non-interactive mode. Re-run with --force if overwrite is intentional.",
             config_path.display()
@@ -6037,6 +6047,7 @@ mod tests {
         let _env_guard = env_lock().lock().await;
         let _workspace_env = EnvVarGuard::unset("LLAMAFARM_WORKSPACE");
         let _config_env = EnvVarGuard::unset("LLAMAFARM_CONFIG_DIR");
+        let _noninteractive_env = EnvVarGuard::set(LLAMAFARM_ONBOARD_NONINTERACTIVE, "1");
 
         run_quick_setup_with_home(
             credential_override,
