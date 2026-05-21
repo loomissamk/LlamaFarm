@@ -22,11 +22,14 @@ impl DbQueryTool {
             match c.driver {
                 DbDriver::Mongodb => format!(
                     "'{}' (MongoDB/{}): JSON with fields: collection (required), filter, projection, sort, limit. \
-                     ALWAYS include projection to avoid fetching huge text fields. \
-                     Categories are stored as strings like \"['cs.AI', 'cs.LG']\" — use $regex to match. \
-                     Example: {{\"collection\":\"Papers\",\"filter\":{{\"categories\":{{\"$regex\":\"cs.AI\"}}}},\
-                     \"projection\":{{\"title\":1,\"abstract\":1,\"categories\":1,\"_id\":0}},\
-                     \"sort\":{{\"_id\":-1}},\"limit\":5}}",
+                     ALWAYS include projection to select only needed fields — omitting it may return huge 'text' blobs. \
+                     Two fast query patterns for the Papers collection: \
+                     (1) Full-text search on title+abstract: {{\"collection\":\"Papers\",\
+                     \"filter\":{{\"$text\":{{\"$search\":\"transformer attention\"}}}},\
+                     \"projection\":{{\"title\":1,\"abstract\":1,\"categories\":1,\"_id\":0}},\"limit\":5}} \
+                     (2) Category filter (stored as strings like \"['cs.AI', 'cs.LG']\") — use $regex: \
+                     {{\"collection\":\"Papers\",\"filter\":{{\"categories\":{{\"$regex\":\"cs.AI\"}}}},\
+                     \"projection\":{{\"title\":1,\"categories\":1,\"_id\":0}},\"sort\":{{\"_id\":-1}},\"limit\":5}}",
                     c.name,
                     c.database.as_deref().unwrap_or("db")
                 ),
