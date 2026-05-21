@@ -130,7 +130,11 @@ impl DbAdapter for MongoAdapter {
 
         let coll_name = q["collection"]
             .as_str()
-            .ok_or_else(|| anyhow::anyhow!("Missing 'collection' field in MongoDB query JSON"))?;
+            .ok_or_else(|| anyhow::anyhow!(
+                "Missing 'collection' field in MongoDB query JSON. The query must include collection. \
+                 Example: {{\"collection\":\"Papers\",\"filter\":{{\"$text\":{{\"$search\":\"transformers\"}}}},\
+                 \"projection\":{{\"title\":1,\"abstract\":1,\"_id\":0}},\"limit\":5}}"
+            ))?;
 
         if self.read_only {
             // Only allow find-style operations (no pipeline with $out/$merge)

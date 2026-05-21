@@ -84,7 +84,7 @@ impl Tool for DbQueryTool {
                 },
                 "query": {
                     "type": "string",
-                    "description": "For MongoDB: JSON object {\"collection\":\"Papers\",\"filter\":{\"categories\":\"cs.LG\"},\"limit\":5}. For SQL: SELECT statement. Do NOT use SQL for MongoDB connections."
+                    "description": "For MongoDB: a JSON string with fields collection, filter, projection, sort, limit — e.g. '{\"collection\":\"Papers\",\"filter\":{\"$text\":{\"$search\":\"attention\"}},\"projection\":{\"title\":1,\"abstract\":1,\"_id\":0},\"limit\":5}'. For SQL: SELECT statement. Do NOT use SQL for MongoDB connections."
                 },
                 "max_rows": {
                     "type": "integer",
@@ -104,9 +104,13 @@ impl Tool for DbQueryTool {
     }
 
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {
-        let conn_name = match args["connection"].as_str() {
-            Some(n) if !n.is_empty() => n,
-            _ => {
+        // Accept "connection", "database", or "db" as the connection name field
+        let conn_name_raw = ["connection", "database", "db"]
+            .iter()
+            .find_map(|k| args[k].as_str().filter(|s| !s.trim().is_empty()));
+        let conn_name = match conn_name_raw {
+            Some(n) => n,
+            None => {
                 if self.connections.len() == 1 {
                     self.connections[0].name.as_str()
                 } else {
@@ -124,24 +128,30 @@ impl Tool for DbQueryTool {
             }
         };
 
-        // Accept query from "query" key, or fall back to any non-empty string value in args
-        // (handles models that pass SQL/JSON under alternate key names like "hint", "sql", etc.)
-        let query = {
-            let from_query = args["query"].as_str().filter(|s| !s.trim().is_empty());
-            let fallback = from_query.or_else(|| {
-                args.as_object().and_then(|m| {
-                    m.values()
-                        .filter_map(|v| v.as_str())
-                        .find(|s| !s.trim().is_empty())
-                })
-            });
-            match fallback {
-                Some(q) => q,
-                None => return Ok(ToolResult {
-                    success: false,
-                    output: String::new(),
-                    error: Some("Missing or empty 'query' parameter. For MongoDB use JSON: {\"collection\":\"Papers\",\"filter\":{},\"limit\":5}".into()),
-                }),
+        // Accept query as a string OR as a JSON object (models sometimes pass the object directly).
+        // Also fall back to any other non-empty string value in args.
+        let query_owned: String;
+        let query: &str = {
+            if let Some(s) = args["query"].as_str().filter(|s| !s.trim().is_empty()) {
+                s
+            } else if args["query"].is_object() || args["query"].is_array() {
+                query_owned = args["query"].to_string();
+                &query_owned
+            } else {
+                // Last resort: pick any non-empty string value from args (covers alternate key names)
+                let fallback = args.as_object().and_then(|m| {
+                    m.iter()
+                        .filter(|(k, _)| !["connection", "database", "db", "max_rows"].contains(&k.as_str()))
+                        .find_map(|(_, v)| v.as_str().filter(|s| !s.trim().is_empty()))
+                });
+                match fallback {
+                    Some(s) => s,
+                    None => return Ok(ToolResult {
+                        success: false,
+                        output: String::new(),
+                        error: Some("Missing or empty 'query' parameter. For MongoDB use JSON: {\"collection\":\"Papers\",\"filter\":{},\"limit\":5}".into()),
+                    }),
+                }
             }
         };
 
