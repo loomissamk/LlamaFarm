@@ -29,6 +29,9 @@ pub struct OllamaProvider {
     /// Cache of model-name → resolved num_ctx to avoid a `/api/show` round-trip on
     /// every request when operating in auto-detect mode.
     ctx_cache: Arc<RwLock<HashMap<String, u32>>>,
+    /// Cache of model-name → Ollama-reported capabilities (e.g. ["tools", "completion"]).
+    /// Populated lazily on first `/api/show` call for each model.
+    caps_cache: Arc<RwLock<HashMap<String, Vec<String>>>>,
 }
 
 // ─── Request Structures ───────────────────────────────────────────────────────
@@ -229,6 +232,7 @@ impl OllamaProvider {
             main_gpu,
             num_ctx,
             ctx_cache: Arc::new(RwLock::new(HashMap::new())),
+            caps_cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -775,7 +779,22 @@ impl OllamaProvider {
             .json::<OllamaModelInfo>()
             .await?;
 
+        // Cache capabilities for sync lookup in the agent loop
+        if let Ok(mut cache) = self.caps_cache.write() {
+            cache.insert(model.to_string(), info.capabilities.clone());
+        }
+
         Ok(info)
+    }
+
+    /// Returns `Some(true)` if Ollama reported this model supports tools (cached from last
+    /// `/api/show` call), `Some(false)` if it reported it doesn't, or `None` if we haven't
+    /// queried this model yet.
+    pub fn cached_model_supports_tools(&self, model: &str) -> Option<bool> {
+        self.caps_cache
+            .read()
+            .ok()
+            .and_then(|cache| cache.get(model).map(|caps| caps.iter().any(|c| c == "tools")))
     }
 
     /// List all locally installed models (`GET /api/tags`).
@@ -816,6 +835,17 @@ pub struct OllamaModelInfo {
     /// Model info from modelfile (parameter size, context length, etc).
     #[serde(default)]
     pub model_info: std::collections::HashMap<String, serde_json::Value>,
+    /// Ollama-reported capabilities (e.g. `["completion", "tools", "vision"]`).
+    /// Available in Ollama ≥ 0.6. Empty for older versions.
+    #[serde(default)]
+    pub capabilities: Vec<String>,
+}
+
+impl OllamaModelInfo {
+    /// Returns true if Ollama reports this model supports native function calling.
+    pub fn has_tools_capability(&self) -> bool {
+        self.capabilities.iter().any(|c| c == "tools")
+    }
 }
 
 impl OllamaModelInfo {
@@ -1125,6 +1155,10 @@ impl Provider for OllamaProvider {
         // (qwen2.5, llama3.1, mistral-nemo, etc.). chat_with_tools() sends tool
         // definitions in the request and returns structured ToolCall objects.
         true
+    }
+
+    fn cached_model_tool_support(&self, model: &str) -> Option<bool> {
+        self.cached_model_supports_tools(model)
     }
 
     async fn chat(

@@ -408,6 +408,13 @@ pub trait Provider: Send + Sync {
         self.capabilities().native_tool_calling
     }
 
+    /// Per-model native tool support from cached provider metadata (e.g. Ollama `/api/show`).
+    /// Returns `Some(true/false)` when the provider has cached capability data for this model,
+    /// or `None` when unknown (falls back to `supports_native_tools` + config).
+    fn cached_model_tool_support(&self, _model: &str) -> Option<bool> {
+        None
+    }
+
     /// Whether provider supports multimodal vision input.
     fn supports_vision(&self) -> bool {
         self.capabilities().vision

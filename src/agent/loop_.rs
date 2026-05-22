@@ -123,9 +123,23 @@ pub(crate) fn configured_native_tools_enabled(
     model: &str,
     provider_supports_native_tools: bool,
 ) -> bool {
-    !tool_dispatcher.trim().eq_ignore_ascii_case("xml")
+    // Models that reliably use Ollama's native function-calling protocol bypass the
+    // global tool_dispatcher setting so they always get structured tool JSON, not the
+    // prompt-injected [TOOL_CALLS] XML format they were never trained on.
+    let model_wants_native = model_prefers_native_tools(model);
+    (model_wants_native || !tool_dispatcher.trim().eq_ignore_ascii_case("xml"))
         && provider_supports_native_tools
         && native_tool_transport_supported(provider_name, model)
+}
+
+/// Models that should always use native tool calling regardless of `tool_dispatcher` config.
+/// These were trained with structured function-call JSON and don't reliably emit the
+/// prompt-injected `[TOOL_CALLS]name[ARGS]{...}` XML format.
+fn model_prefers_native_tools(model: &str) -> bool {
+    let base = model.strip_suffix(":cloud").unwrap_or(model).to_ascii_lowercase();
+    let name = base.split(':').next().unwrap_or(&base);
+    // qwen3 family: qwen3, qwen3.5, qwen3.6, qwen3-coder, etc.
+    name.starts_with("qwen3")
 }
 
 fn inject_prompt_tool_fallback_instructions(
@@ -4458,12 +4472,19 @@ pub async fn run(
     } else {
         None
     };
-    let native_tools = configured_native_tools_enabled(
-        &config.agent.tool_dispatcher,
-        provider_name,
-        model_name,
-        provider.supports_native_tools(),
-    );
+    // Dynamic: use Ollama's cached `/api/show` capability report when available.
+    // Falls back to hardcoded model heuristics + config tool_dispatcher.
+    let native_tools = match provider.cached_model_tool_support(model_name) {
+        Some(ollama_says_tools) => {
+            ollama_says_tools && native_tool_transport_supported(provider_name, model_name)
+        }
+        None => configured_native_tools_enabled(
+            &config.agent.tool_dispatcher,
+            provider_name,
+            model_name,
+            provider.supports_native_tools(),
+        ),
+    };
     let mut system_prompt = crate::channels::build_system_prompt_with_mode(
         &config.workspace_dir,
         model_name,
@@ -4874,12 +4895,17 @@ pub async fn process_message(config: Config, message: &str) -> Result<String> {
     } else {
         None
     };
-    let native_tools = configured_native_tools_enabled(
-        &config.agent.tool_dispatcher,
-        provider_name,
-        &model_name,
-        provider.supports_native_tools(),
-    );
+    let native_tools = match provider.cached_model_tool_support(&model_name) {
+        Some(ollama_says_tools) => {
+            ollama_says_tools && native_tool_transport_supported(provider_name, &model_name)
+        }
+        None => configured_native_tools_enabled(
+            &config.agent.tool_dispatcher,
+            provider_name,
+            &model_name,
+            provider.supports_native_tools(),
+        ),
+    };
     let mut system_prompt = crate::channels::build_system_prompt_with_mode(
         &config.workspace_dir,
         &model_name,
@@ -4958,11 +4984,29 @@ mod tests {
     }
 
     #[test]
-    fn configured_native_tools_enabled_honors_xml_override() {
+    fn configured_native_tools_enabled_honors_xml_override_for_non_preferred_models() {
+        // xml override works for models without a native preference
         assert!(!configured_native_tools_enabled(
             "xml",
             "ollama",
+            "devstral-small-2:latest",
+            true
+        ));
+    }
+
+    #[test]
+    fn configured_native_tools_enabled_qwen3_ignores_xml_override() {
+        // qwen3.x always uses native tools regardless of tool_dispatcher
+        assert!(configured_native_tools_enabled(
+            "xml",
+            "ollama",
             "qwen3-coder:30b",
+            true
+        ));
+        assert!(configured_native_tools_enabled(
+            "xml",
+            "ollama",
+            "qwen3.6:35b",
             true
         ));
     }
