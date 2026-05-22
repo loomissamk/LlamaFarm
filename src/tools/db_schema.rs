@@ -23,9 +23,9 @@ impl Tool for DbSchemaTool {
 
     fn description(&self) -> &str {
         "Retrieve the schema (tables/collections and columns) for configured database connections. \
-         Omit 'connection' to get schemas for ALL connections at once — do this first to discover \
-         what data is available. Specify a connection name to inspect just one. \
-         Run this before db_query to understand the available data structure."
+         Only use this when you need to discover an unknown database structure. \
+         Skip this tool when the db_query description already tells you the collection name — \
+         calling db_schema before every db_query wastes a round trip."
     }
 
     fn parameters_schema(&self) -> serde_json::Value {

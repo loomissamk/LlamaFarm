@@ -40,7 +40,9 @@ impl DbQueryTool {
             }
         }).collect();
         format!(
-            "Run a query against a database. NEVER use SQL syntax for MongoDB connections. {}",
+            "Run a query against a database. Call this directly — you do NOT need to call db_schema first, \
+             the connection and collection info is already in this description. \
+             NEVER use SQL syntax for MongoDB connections. {}",
             parts.join(". ")
         )
     }
@@ -82,9 +84,13 @@ impl Tool for DbQueryTool {
                     "description": conn_desc,
                     "enum": names
                 },
-                "query": {
+                "collection": {
                     "type": "string",
-                    "description": "For MongoDB: a JSON string with fields collection, filter, projection, sort, limit — e.g. '{\"collection\":\"Papers\",\"filter\":{\"$text\":{\"$search\":\"attention\"}},\"projection\":{\"title\":1,\"abstract\":1,\"_id\":0},\"limit\":5}'. For SQL: SELECT statement. Do NOT use SQL for MongoDB connections."
+                    "description": "MongoDB only: the collection name (e.g. 'Papers'). Can be provided here or inside the query JSON."
+                },
+                "query": {
+                    "type": ["string", "object"],
+                    "description": "For MongoDB: JSON with filter, projection, sort, limit — e.g. {\"filter\":{\"$text\":{\"$search\":\"attention\"}},\"projection\":{\"title\":1,\"abstract\":1,\"_id\":0},\"limit\":5}. Collection can be included here or as the top-level 'collection' param. For SQL: SELECT statement."
                 },
                 "max_rows": {
                     "type": "integer",
@@ -128,33 +134,6 @@ impl Tool for DbQueryTool {
             }
         };
 
-        // Accept query as a string OR as a JSON object (models sometimes pass the object directly).
-        // Also fall back to any other non-empty string value in args.
-        let query_owned: String;
-        let query: &str = {
-            if let Some(s) = args["query"].as_str().filter(|s| !s.trim().is_empty()) {
-                s
-            } else if args["query"].is_object() || args["query"].is_array() {
-                query_owned = args["query"].to_string();
-                &query_owned
-            } else {
-                // Last resort: pick any non-empty string value from args (covers alternate key names)
-                let fallback = args.as_object().and_then(|m| {
-                    m.iter()
-                        .filter(|(k, _)| !["connection", "database", "db", "max_rows"].contains(&k.as_str()))
-                        .find_map(|(_, v)| v.as_str().filter(|s| !s.trim().is_empty()))
-                });
-                match fallback {
-                    Some(s) => s,
-                    None => return Ok(ToolResult {
-                        success: false,
-                        output: String::new(),
-                        error: Some("Missing or empty 'query' parameter. For MongoDB use JSON: {\"collection\":\"Papers\",\"filter\":{},\"limit\":5}".into()),
-                    }),
-                }
-            }
-        };
-
         let conn_cfg = match self.find_conn(conn_name) {
             Some(c) => c,
             None => {
@@ -168,6 +147,82 @@ impl Tool for DbQueryTool {
                         available.join(", ")
                     )),
                 });
+            }
+        };
+
+        // Accept query as a string OR as a JSON object (models sometimes pass the object directly).
+        // Also fall back to any other non-empty string value in args.
+        let query_owned: String;
+        let query_injected: String;
+        let query: &str = {
+            let raw: &str = if let Some(s) = args["query"].as_str().filter(|s| !s.trim().is_empty()) {
+                s
+            } else if args["query"].is_object() || args["query"].is_array() {
+                query_owned = args["query"].to_string();
+                &query_owned
+            } else {
+                // Models sometimes pass MongoDB args flat (filter, projection, sort, limit)
+                // as top-level params instead of wrapping them in a "query" object.
+                // Detect this and build the query object automatically.
+                const MONGO_FLAT_KEYS: &[&str] = &["filter", "projection", "sort", "limit", "pipeline"];
+                let flat_obj = args.as_object().and_then(|m| {
+                    let has_mongo_keys = m.keys().any(|k| MONGO_FLAT_KEYS.contains(&k.as_str()));
+                    if has_mongo_keys {
+                        let mut q = serde_json::Map::new();
+                        for key in MONGO_FLAT_KEYS {
+                            if let Some(v) = m.get(*key) {
+                                if !v.is_null() {
+                                    q.insert(key.to_string(), v.clone());
+                                }
+                            }
+                        }
+                        Some(serde_json::Value::Object(q))
+                    } else {
+                        None
+                    }
+                });
+                if let Some(flat_q) = flat_obj {
+                    query_owned = flat_q.to_string();
+                    &query_owned
+                } else {
+                    // Last resort: pick any non-empty string value from args (covers alternate key names)
+                    let fallback = args.as_object().and_then(|m| {
+                        m.iter()
+                            .filter(|(k, _)| !["connection", "database", "db", "max_rows", "collection"].contains(&k.as_str()))
+                            .find_map(|(_, v)| v.as_str().filter(|s| !s.trim().is_empty()))
+                    });
+                    match fallback {
+                        Some(s) => s,
+                        None => return Ok(ToolResult {
+                            success: false,
+                            output: String::new(),
+                            error: Some("Missing or empty 'query' parameter. For MongoDB use JSON: {\"collection\":\"Papers\",\"filter\":{},\"limit\":5}".into()),
+                        }),
+                    }
+                }
+            };
+
+            // For MongoDB: if top-level 'collection' arg was provided and the query JSON
+            // lacks a 'collection' field, inject it so the model doesn't have to repeat it.
+            use crate::config::DbDriver;
+            if matches!(conn_cfg.driver, DbDriver::Mongodb) {
+                if let Some(coll) = args["collection"].as_str().filter(|s| !s.trim().is_empty()) {
+                    if let Ok(mut q) = serde_json::from_str::<serde_json::Value>(raw) {
+                        if q.get("collection").map(|v| v.is_null() || v.as_str().map(|s| s.is_empty()).unwrap_or(false)).unwrap_or(true) {
+                            q["collection"] = json!(coll);
+                            query_injected = q.to_string();
+                            &query_injected
+                        } else {
+                            raw
+                        }
+                    } else {
+                        raw
+                    }
+                } else {
+                    raw
+                }
+            } else {
+                raw
             }
         };
 

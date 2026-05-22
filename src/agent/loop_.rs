@@ -917,7 +917,37 @@ fn latest_external_user_request(history: &[ChatMessage]) -> Option<&str> {
         .find(|message| {
             message.role == "user" && !is_internal_tool_loop_user_message(&message.content)
         })
-        .map(|message| message.content.as_str())
+        .map(|message| {
+            let content = message.content.as_str();
+            // User messages are enriched as "{mem_context}[YYYY-MM-DD HH:MM:SS TZ] {request}".
+            // Strip the prefix so auto-plan step counting only sees the actual request text,
+            // not action words from injected memory entries.
+            strip_enriched_user_message_prefix(content).unwrap_or(content)
+        })
+}
+
+fn strip_enriched_user_message_prefix(content: &str) -> Option<&str> {
+    // Format: "{optional_context}[YYYY-MM-DD HH:MM:SS TZ] {actual_request}"
+    // Find the last "[YYYY-" style timestamp bracket and return everything after "] ".
+    let mut search = content;
+    let mut last_match: Option<usize> = None;
+    while let Some(pos) = search.find('[') {
+        let abs = content.len() - search.len() + pos;
+        let after_bracket = &content[abs + 1..];
+        // Timestamp starts with a 4-digit year (digit chars followed by '-')
+        let is_timestamp = after_bracket.len() >= 5
+            && after_bracket[..4].chars().all(|c| c.is_ascii_digit())
+            && after_bracket.as_bytes().get(4) == Some(&b'-');
+        if is_timestamp {
+            last_match = Some(abs);
+        }
+        search = &search[pos + 1..];
+    }
+    let ts_start = last_match?;
+    let after_ts = &content[ts_start..];
+    let bracket_end = after_ts.find(']')?;
+    let rest = &after_ts[bracket_end + 1..];
+    Some(rest.trim_start())
 }
 
 fn build_missing_tool_call_retry_prompt(history: &[ChatMessage]) -> String {
@@ -1534,9 +1564,23 @@ fn build_working_state_prompt(
         ));
     }
 
-    lines.push(
-        "- Use this only as grounding for the current task. Continue with real tool calls when action is still required.".to_string(),
-    );
+    let last_db_query_with_rows = successful_records
+        .iter()
+        .rev()
+        .find(|r| r.name == "db_query")
+        .is_some_and(|r| {
+            r.output.starts_with("Query returned ")
+                && !r.output.starts_with("Query returned no rows")
+        });
+    if last_db_query_with_rows {
+        lines.push(
+            "- Database query complete. Present the results above to the user. Do NOT call db_query again.".to_string(),
+        );
+    } else {
+        lines.push(
+            "- Use this only as grounding for the current task. Continue with real tool calls when action is still required.".to_string(),
+        );
+    }
 
     Some(lines.join("\n"))
 }
@@ -1873,6 +1917,18 @@ fn synthesize_grounded_final_answer(
             return Some(format!("The main URL is {url}"));
         }
         if !record.output.trim().is_empty() {
+            return Some(record.output.trim().to_string());
+        }
+    }
+
+    let last_db_query = records
+        .iter()
+        .rev()
+        .find(|r| r.name == "db_query");
+    if let Some(record) = last_db_query {
+        if record.output.starts_with("Query returned ")
+            && !record.output.starts_with("Query returned no rows")
+        {
             return Some(record.output.trim().to_string());
         }
     }
@@ -2858,11 +2914,23 @@ pub(crate) async fn run_tool_call_loop(
                     &display_text,
                     &recent_successful_tool_records,
                 );
+            // Model sometimes emits a bare tool name (e.g. "db_query") as text instead
+            // of a proper [TOOL_CALLS] block. Detect and retry rather than returning it.
+            let bare_tool_name_response = {
+                let bare = display_text.trim();
+                bare.len() < 50
+                    && bare.split_whitespace().count() <= 2
+                    && tool_specs.iter().any(|spec| {
+                        spec.name.eq_ignore_ascii_case(bare)
+                            || bare.to_ascii_lowercase().contains(&spec.name)
+                    })
+            };
             let missing_tool_call_signal = parse_issue_detected
                 || completion_claim_signal
                 || deferred_tool_action_signal
                 || tool_unavailable_signal
                 || task_plan_followup_requires_execution
+                || bare_tool_name_response
                 || (!successful_tool_execution_seen
                     && looks_like_failed_tool_followthrough(
                         &display_text,
@@ -2947,7 +3015,20 @@ pub(crate) async fn run_tool_call_loop(
                 }
                 missing_tool_call_retry_used = true;
                 retry_count += 1;
-                missing_tool_call_retry_prompt = Some(if failed_tool_followthrough {
+                missing_tool_call_retry_prompt = Some(if (bare_tool_name_response || parse_issue_detected) && !use_native_tools {
+                    // Model emitted a bare/malformed tool call instead of [TOOL_CALLS] format.
+                    // Remind it of the exact XML format expected. Do NOT include a live example
+                    // that would itself be parsed as a tool call — use a placeholder notation.
+                    let tname = display_text.trim().split('[').next().unwrap_or("tool_name").trim();
+                    format!(
+                        "Internal correction: the tool call format was wrong. \
+                         Required format: [TOOL_CALLS]TOOL_NAME[ARGS]JSON_OBJECT — brackets and [ARGS] keyword are required. \
+                         Do NOT use SQL for MongoDB connections — use JSON filter syntax. \
+                         For db_query on arxiv: connection=arxiv, collection=Papers, \
+                         filter={{\"categories\":{{\"$regex\":\"cs.AI\"}}}}, projection={{\"title\":1,\"_id\":0}}, limit=3. \
+                         Emit the [TOOL_CALLS]{tname}[ARGS]{{...JSON...}} block now."
+                    )
+                } else if failed_tool_followthrough {
                     build_failed_tool_retry_prompt(&recent_failed_tool_records)
                 } else if tool_unavailable_signal {
                     build_tool_unavailable_retry_prompt(&tool_specs)
@@ -3758,10 +3839,33 @@ pub(crate) async fn run_tool_call_loop(
                     })
                 }
             } else if iteration_executed_non_plan_tool {
+                let last_was_db_query_with_rows = recent_successful_tool_records
+                    .last()
+                    .is_some_and(|r| {
+                        r.name == "db_query"
+                            && r.output.starts_with("Query returned ")
+                            && !r.output.starts_with("Query returned no rows")
+                    });
+                // Special case: db_schema ran and no task_plan is active.
+                // Inject a short prompt so the model calls db_query next instead of
+                // continuing its previous text and emitting a bare tool name.
+                let last_was_db_schema = recent_successful_tool_records
+                    .last()
+                    .is_some_and(|r| r.name == "db_schema")
+                    && !recent_successful_tool_records
+                        .iter()
+                        .any(|r| r.name == "task_plan");
+                if last_was_db_query_with_rows {
+                    // Data retrieved — no continuation prompt; let the model present results.
+                    None
+                } else if last_was_db_schema {
+                    Some("Schema retrieved. Now call db_query with the correct connection, collection, filter, and projection for the user's request.".to_string())
+                } else {
                 build_agentic_web_research_followup_prompt(history, &recent_successful_tool_records)
                     .or_else(|| {
                         build_task_plan_execution_followup_prompt(&recent_successful_tool_records)
                     })
+                }
             } else if iteration_had_only_task_plan_create {
                 build_agentic_web_research_followup_prompt(history, &recent_successful_tool_records)
                     .or_else(|| build_post_plan_create_start_prompt(&recent_successful_tool_records))
