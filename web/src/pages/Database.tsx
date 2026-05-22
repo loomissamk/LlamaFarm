@@ -16,27 +16,19 @@ import {
   Plus,
   Trash2,
   X,
+  Pencil,
+  CheckCircle,
 } from 'lucide-react';
 import type { DbConnection, DbSchema, DbTableInfo, DbQueryResult } from '@/types/api';
-import { getDbConnections, getDbSchema, runDbQuery } from '@/lib/api';
-import { apiFetch } from '@/lib/api';
-
-// ── Connection management API ─────────────────────────────────────────────────
-
-function addDbConnection(conn: {
-  name: string; driver: string; uri: string;
-  database?: string; label?: string; read_only: boolean; max_rows: number;
-}): Promise<{ status: string }> {
-  return apiFetch<{ status: string }>('/api/db/connections', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(conn),
-  });
-}
-
-function removeDbConnection(name: string): Promise<{ status: string }> {
-  return apiFetch<{ status: string }>(`/api/db/connections/${encodeURIComponent(name)}`, { method: 'DELETE' });
-}
+import {
+  getDbConnections,
+  getDbSchema,
+  runDbQuery,
+  addDbConnection,
+  updateDbConnection,
+  removeDbConnection,
+  testDbConnection,
+} from '@/lib/api';
 
 // ── Driver badge ──────────────────────────────────────────────────────────────
 
@@ -54,38 +46,124 @@ function DriverBadge({ driver }: { driver: string }) {
   );
 }
 
+// ── Shared connection form fields + test button ───────────────────────────────
+
+const URI_PLACEHOLDER: Record<string, string> = {
+  mongodb: 'mongodb://192.168.1.154:27017',
+  sqlite: '/path/to/database.db',
+  postgres: 'postgresql://user:pass@host:5432/db',
+  mysql: 'mysql://user:pass@host:3306/db',
+};
+
+interface ConnForm {
+  name: string; driver: string; uri: string;
+  database: string; label: string; read_only: boolean; max_rows: number;
+}
+
+function ConnectionFormFields({
+  form, set, testStatus, onTest,
+}: {
+  form: ConnForm;
+  set: (k: string, v: string | boolean | number) => void;
+  testStatus: { state: 'idle' | 'testing' | 'ok' | 'err'; msg: string };
+  onTest: () => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="text-xs text-gray-400 mb-1 block">Name *</label>
+          <input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="arxiv" className="w-full bg-gray-800 border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-500" />
+        </div>
+        <div>
+          <label className="text-xs text-gray-400 mb-1 block">Driver</label>
+          <select value={form.driver} onChange={(e) => set('driver', e.target.value)} className="w-full bg-gray-800 border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-500">
+            <option value="mongodb">MongoDB</option>
+            <option value="sqlite">SQLite</option>
+            <option value="postgres">PostgreSQL</option>
+            <option value="mysql">MySQL</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between mb-1">
+          <label className="text-xs text-gray-400">Connection URI *</label>
+          <button
+            type="button"
+            onClick={onTest}
+            disabled={!form.uri.trim() || testStatus.state === 'testing'}
+            className="text-xs px-2 py-0.5 rounded bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-gray-200 disabled:opacity-40 border border-gray-700"
+          >
+            {testStatus.state === 'testing' ? <Loader2 className="h-3 w-3 animate-spin inline mr-1" /> : null}
+            Test
+          </button>
+        </div>
+        <input value={form.uri} onChange={(e) => set('uri', e.target.value)} placeholder={URI_PLACEHOLDER[form.driver] ?? ''} className="w-full bg-gray-800 border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 font-mono focus:outline-none focus:border-blue-500" />
+        {testStatus.state === 'ok' && (
+          <p className="mt-1 text-xs text-green-400 flex items-center gap-1"><CheckCircle className="h-3 w-3" />{testStatus.msg}</p>
+        )}
+        {testStatus.state === 'err' && (
+          <p className="mt-1 text-xs text-red-400">{testStatus.msg}</p>
+        )}
+      </div>
+
+      {form.driver === 'mongodb' && (
+        <div>
+          <label className="text-xs text-gray-400 mb-1 block">Database name</label>
+          <input value={form.database} onChange={(e) => set('database', e.target.value)} placeholder="MyDatabase" className="w-full bg-gray-800 border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-500" />
+        </div>
+      )}
+
+      <div>
+        <label className="text-xs text-gray-400 mb-1 block">Display label</label>
+        <input value={form.label} onChange={(e) => set('label', e.target.value)} placeholder={form.name || 'My Database'} className="w-full bg-gray-800 border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-500" />
+      </div>
+
+      <div className="flex items-center gap-4">
+        <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
+          <input type="checkbox" checked={form.read_only} onChange={(e) => set('read_only', e.target.checked)} className="rounded" />
+          Read-only
+        </label>
+        <div className="flex items-center gap-2 text-sm text-gray-300">
+          <span className="text-xs text-gray-400">Max rows</span>
+          <input type="number" min={1} max={5000} value={form.max_rows} onChange={(e) => set('max_rows', parseInt(e.target.value) || 500)} className="w-20 bg-gray-800 border border-gray-700 rounded px-2 py-1 text-sm text-gray-200 focus:outline-none focus:border-blue-500" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ── Add connection modal ──────────────────────────────────────────────────────
 
 function AddConnectionModal({ onClose, onAdd }: { onClose: () => void; onAdd: (c: DbConnection) => void }) {
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<ConnForm>({
     name: '', driver: 'mongodb', uri: '', database: '', label: '', read_only: true, max_rows: 500,
   });
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [testStatus, setTestStatus] = useState<{ state: 'idle' | 'testing' | 'ok' | 'err'; msg: string }>({ state: 'idle', msg: '' });
 
   const set = (k: string, v: string | boolean | number) => setForm((f) => ({ ...f, [k]: v }));
+
+  const handleTest = async () => {
+    setTestStatus({ state: 'testing', msg: '' });
+    try {
+      const r = await testDbConnection({ name: form.name || 'test', driver: form.driver as DbConnection['driver'], uri: form.uri, database: form.database || null });
+      if (r.ok) setTestStatus({ state: 'ok', msg: `Connected · ${r.tables ?? 0} ${r.driver === 'mongodb' ? 'collections' : 'tables'}${r.database ? ` · ${r.database}` : ''}` });
+      else setTestStatus({ state: 'err', msg: r.error ?? 'Connection failed' });
+    } catch (e) { setTestStatus({ state: 'err', msg: String(e) }); }
+  };
 
   const save = async () => {
     if (!form.name.trim() || !form.uri.trim()) { setErr('Name and URI are required'); return; }
     setSaving(true); setErr(null);
     try {
-      await addDbConnection({
-        ...form,
-        database: form.database || undefined,
-        label: form.label || undefined,
-        uri: form.uri,
-      });
-      onAdd({ ...form, driver: form.driver as DbConnection['driver'], database: form.database || null, label: form.label || form.name });
+      await addDbConnection({ ...form, driver: form.driver as DbConnection['driver'], database: form.database || null, label: form.label || form.name });
+      onAdd({ ...form, driver: form.driver as DbConnection['driver'], database: form.database || null, label: form.label || form.name, uri: form.uri });
       onClose();
     } catch (e) { setErr(String(e)); }
     finally { setSaving(false); }
-  };
-
-  const placeholder: Record<string, string> = {
-    mongodb: 'mongodb://192.168.1.154:27017',
-    sqlite: '/path/to/database.db',
-    postgres: 'postgresql://user:pass@host:5432/db',
-    mysql: 'mysql://user:pass@host:3306/db',
   };
 
   return (
@@ -96,51 +174,7 @@ function AddConnectionModal({ onClose, onAdd }: { onClose: () => void; onAdd: (c
           <button onClick={onClose} className="text-gray-500 hover:text-gray-300"><X className="h-5 w-5" /></button>
         </div>
 
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs text-gray-400 mb-1 block">Name *</label>
-              <input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="arxiv" className="w-full bg-gray-800 border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-500" />
-            </div>
-            <div>
-              <label className="text-xs text-gray-400 mb-1 block">Driver</label>
-              <select value={form.driver} onChange={(e) => set('driver', e.target.value)} className="w-full bg-gray-800 border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-500">
-                <option value="mongodb">MongoDB</option>
-                <option value="sqlite">SQLite</option>
-                <option value="postgres">PostgreSQL</option>
-                <option value="mysql">MySQL</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="text-xs text-gray-400 mb-1 block">Connection URI *</label>
-            <input value={form.uri} onChange={(e) => set('uri', e.target.value)} placeholder={placeholder[form.driver]} className="w-full bg-gray-800 border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 font-mono focus:outline-none focus:border-blue-500" />
-          </div>
-
-          {form.driver === 'mongodb' && (
-            <div>
-              <label className="text-xs text-gray-400 mb-1 block">Database name</label>
-              <input value={form.database} onChange={(e) => set('database', e.target.value)} placeholder="MyDatabase" className="w-full bg-gray-800 border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-500" />
-            </div>
-          )}
-
-          <div>
-            <label className="text-xs text-gray-400 mb-1 block">Display label</label>
-            <input value={form.label} onChange={(e) => set('label', e.target.value)} placeholder={form.name || 'My Database'} className="w-full bg-gray-800 border border-gray-700 rounded px-2.5 py-1.5 text-sm text-gray-200 focus:outline-none focus:border-blue-500" />
-          </div>
-
-          <div className="flex items-center gap-4">
-            <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
-              <input type="checkbox" checked={form.read_only} onChange={(e) => set('read_only', e.target.checked)} className="rounded" />
-              Read-only
-            </label>
-            <div className="flex items-center gap-2 text-sm text-gray-300">
-              <span className="text-xs text-gray-400">Max rows</span>
-              <input type="number" min={1} max={5000} value={form.max_rows} onChange={(e) => set('max_rows', parseInt(e.target.value) || 500)} className="w-20 bg-gray-800 border border-gray-700 rounded px-2 py-1 text-sm text-gray-200 focus:outline-none focus:border-blue-500" />
-            </div>
-          </div>
-        </div>
+        <ConnectionFormFields form={form} set={set} testStatus={testStatus} onTest={handleTest} />
 
         {err && <p className="mt-3 text-red-400 text-xs">{err}</p>}
 
@@ -149,6 +183,68 @@ function AddConnectionModal({ onClose, onAdd }: { onClose: () => void; onAdd: (c
           <button onClick={save} disabled={saving} className="px-4 py-1.5 text-sm bg-blue-600 hover:bg-blue-500 text-white rounded disabled:opacity-50">
             {saving ? <Loader2 className="h-4 w-4 animate-spin inline mr-1" /> : null}
             Add Connection
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── Edit connection modal ─────────────────────────────────────────────────────
+
+function EditConnectionModal({ conn, onClose, onSave }: { conn: DbConnection; onClose: () => void; onSave: (updated: DbConnection) => void }) {
+  const [form, setForm] = useState<ConnForm>({
+    name: conn.name,
+    driver: conn.driver,
+    uri: conn.uri ?? '',
+    database: conn.database ?? '',
+    label: conn.label ?? '',
+    read_only: conn.read_only,
+    max_rows: conn.max_rows,
+  });
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [testStatus, setTestStatus] = useState<{ state: 'idle' | 'testing' | 'ok' | 'err'; msg: string }>({ state: 'idle', msg: '' });
+
+  const set = (k: string, v: string | boolean | number) => setForm((f) => ({ ...f, [k]: v }));
+
+  const handleTest = async () => {
+    setTestStatus({ state: 'testing', msg: '' });
+    try {
+      const r = await testDbConnection({ name: form.name || conn.name, driver: form.driver as DbConnection['driver'], uri: form.uri, database: form.database || null });
+      if (r.ok) setTestStatus({ state: 'ok', msg: `Connected · ${r.tables ?? 0} ${r.driver === 'mongodb' ? 'collections' : 'tables'}${r.database ? ` · ${r.database}` : ''}` });
+      else setTestStatus({ state: 'err', msg: r.error ?? 'Connection failed' });
+    } catch (e) { setTestStatus({ state: 'err', msg: String(e) }); }
+  };
+
+  const save = async () => {
+    if (!form.name.trim() || !form.uri.trim()) { setErr('Name and URI are required'); return; }
+    setSaving(true); setErr(null);
+    try {
+      await updateDbConnection(conn.name, { ...form, driver: form.driver as DbConnection['driver'], database: form.database || null, label: form.label || form.name });
+      onSave({ ...form, driver: form.driver as DbConnection['driver'], database: form.database || null, label: form.label || form.name, uri: form.uri });
+      onClose();
+    } catch (e) { setErr(String(e)); }
+    finally { setSaving(false); }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center" onClick={onClose}>
+      <div className="bg-gray-900 border border-gray-700 rounded-xl w-full max-w-md p-6 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-center justify-between mb-5">
+          <h2 className="text-white font-semibold text-lg">Edit Connection</h2>
+          <button onClick={onClose} className="text-gray-500 hover:text-gray-300"><X className="h-5 w-5" /></button>
+        </div>
+
+        <ConnectionFormFields form={form} set={set} testStatus={testStatus} onTest={handleTest} />
+
+        {err && <p className="mt-3 text-red-400 text-xs">{err}</p>}
+
+        <div className="flex justify-end gap-2 mt-5">
+          <button onClick={onClose} className="px-4 py-1.5 text-sm text-gray-400 hover:text-gray-200">Cancel</button>
+          <button onClick={save} disabled={saving} className="px-4 py-1.5 text-sm bg-blue-600 hover:bg-blue-500 text-white rounded disabled:opacity-50">
+            {saving ? <Loader2 className="h-4 w-4 animate-spin inline mr-1" /> : null}
+            Save Changes
           </button>
         </div>
       </div>
@@ -305,6 +401,7 @@ export default function DatabasePage() {
   const [loadingConns, setLoadingConns] = useState(true);
   const [connsError, setConnsError] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editConn, setEditConn] = useState<DbConnection | null>(null);
 
   const [activeConn, setActiveConn] = useState<string | null>(null);
   const [schema, setSchema] = useState<DbSchema | null>(null);
@@ -396,6 +493,17 @@ export default function DatabasePage() {
           onAdd={(c) => { setConnections((cs) => [...cs, c]); setActiveConn(c.name); }}
         />
       )}
+      {editConn && (
+        <EditConnectionModal
+          conn={editConn}
+          onClose={() => setEditConn(null)}
+          onSave={(updated) => {
+            setConnections((cs) => cs.map((c) => c.name === editConn.name ? updated : c));
+            if (activeConn === editConn.name) setActiveConn(updated.name);
+            setEditConn(null);
+          }}
+        />
+      )}
 
       {/* Left sidebar */}
       <div className="w-52 flex-shrink-0 border-r border-gray-800 flex flex-col bg-gray-950 overflow-hidden">
@@ -433,7 +541,14 @@ export default function DatabasePage() {
               <DriverBadge driver={conn.driver} />
               {conn.read_only && <Lock className="h-3 w-3 text-gray-600 flex-shrink-0" />}
               <button
-                className="opacity-0 group-hover:opacity-100 text-gray-600 hover:text-red-400 flex-shrink-0 ml-0.5"
+                className="opacity-0 group-hover:opacity-100 text-gray-600 hover:text-blue-400 flex-shrink-0"
+                onClick={(e) => { e.stopPropagation(); setEditConn(conn); }}
+                title="Edit connection"
+              >
+                <Pencil className="h-3 w-3" />
+              </button>
+              <button
+                className="opacity-0 group-hover:opacity-100 text-gray-600 hover:text-red-400 flex-shrink-0"
                 onClick={(e) => { e.stopPropagation(); if (confirm(`Remove "${conn.name}"?`)) handleRemoveConn(conn.name); }}
                 title="Remove connection"
               >

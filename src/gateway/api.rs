@@ -3651,6 +3651,7 @@ pub async fn handle_api_db_connections(
             serde_json::json!({
                 "name": c.name,
                 "driver": format!("{:?}", c.driver).to_lowercase(),
+                "uri": c.uri,
                 "database": c.database,
                 "read_only": c.read_only,
                 "max_rows": c.max_rows,
@@ -3718,12 +3719,68 @@ pub async fn handle_api_db_add_connection(
 
     config.db_connections.push(new_conn);
 
-    // Persist to config.toml
     if let Err(e) = config.save().await {
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("Saved in memory but failed to persist: {e}") }))).into_response();
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("Failed to persist: {e}") }))).into_response();
+    }
+    *state.config.lock() = config.clone();
+    if let Ok(snapshot) = build_gateway_runtime_snapshot_with_federation(
+        &config,
+        state.federation.as_ref().map(|f| f.remote_adapter()),
+    ) {
+        state.replace_runtime_snapshot(snapshot);
     }
 
-    *state.config.lock() = config;
+    Json(serde_json::json!({ "status": "ok" })).into_response()
+}
+
+/// PUT /api/db/connections/{name} — update an existing DB connection.
+pub async fn handle_api_db_update_connection(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    headers: HeaderMap,
+    Json(body): Json<DbAddConnectionBody>,
+) -> impl IntoResponse {
+    if let Err(e) = require_auth(&state, &headers) {
+        return e.into_response();
+    }
+
+    let driver = match body.driver.as_str() {
+        "sqlite"   => crate::config::DbDriver::Sqlite,
+        "postgres" => crate::config::DbDriver::Postgres,
+        "mongodb"  => crate::config::DbDriver::Mongodb,
+        "mysql"    => crate::config::DbDriver::Mysql,
+        other => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": format!("Unknown driver '{other}'") }))).into_response(),
+    };
+
+    let mut config = state.config.lock().clone();
+    let Some(conn) = config.db_connections.iter_mut().find(|c| c.name == name) else {
+        return (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": format!("Connection '{name}' not found") }))).into_response();
+    };
+
+    conn.driver   = driver;
+    conn.uri      = body.uri;
+    conn.database = body.database;
+    conn.read_only = body.read_only.unwrap_or(conn.read_only);
+    conn.max_rows  = body.max_rows.unwrap_or(conn.max_rows);
+    conn.label     = body.label;
+    // Allow rename: if body.name differs and is not taken, rename
+    if body.name != name && !body.name.trim().is_empty() {
+        if config.db_connections.iter().any(|c| c.name == body.name) {
+            return (StatusCode::CONFLICT, Json(serde_json::json!({ "error": format!("Name '{}' already taken", body.name) }))).into_response();
+        }
+        config.db_connections.iter_mut().find(|c| c.name == name).unwrap().name = body.name;
+    }
+
+    if let Err(e) = config.save().await {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("Failed to persist: {e}") }))).into_response();
+    }
+    *state.config.lock() = config.clone();
+    if let Ok(snapshot) = build_gateway_runtime_snapshot_with_federation(
+        &config,
+        state.federation.as_ref().map(|f| f.remote_adapter()),
+    ) {
+        state.replace_runtime_snapshot(snapshot);
+    }
 
     Json(serde_json::json!({ "status": "ok" })).into_response()
 }
@@ -3747,12 +3804,65 @@ pub async fn handle_api_db_remove_connection(
     }
 
     if let Err(e) = config.save().await {
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("Removed in memory but failed to persist: {e}") }))).into_response();
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("Failed to persist: {e}") }))).into_response();
+    }
+    *state.config.lock() = config.clone();
+    if let Ok(snapshot) = build_gateway_runtime_snapshot_with_federation(
+        &config,
+        state.federation.as_ref().map(|f| f.remote_adapter()),
+    ) {
+        state.replace_runtime_snapshot(snapshot);
     }
 
-    *state.config.lock() = config;
-
     Json(serde_json::json!({ "status": "ok" })).into_response()
+}
+
+/// POST /api/db/connections/test — test a connection without saving it.
+pub async fn handle_api_db_test_connection(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<DbAddConnectionBody>,
+) -> impl IntoResponse {
+    if let Err(e) = require_auth(&state, &headers) {
+        return e.into_response();
+    }
+
+    let driver = match body.driver.as_str() {
+        "sqlite"   => crate::config::DbDriver::Sqlite,
+        "postgres" => crate::config::DbDriver::Postgres,
+        "mongodb"  => crate::config::DbDriver::Mongodb,
+        "mysql"    => crate::config::DbDriver::Mysql,
+        other => return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": format!("Unknown driver '{other}'") }))).into_response(),
+    };
+
+    let conn_cfg = crate::config::DbConnectionConfig {
+        name: body.name.clone(),
+        driver,
+        uri: body.uri,
+        database: body.database,
+        read_only: true,
+        max_rows: 1,
+        label: body.label,
+    };
+
+    match crate::db::build_adapter(&conn_cfg) {
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "ok": false, "error": format!("Connect failed: {e}") })),
+        ).into_response(),
+        Ok(adapter) => match adapter.schema().await {
+            Ok(schema) => Json(serde_json::json!({
+                "ok": true,
+                "tables": schema.tables.len(),
+                "driver": schema.driver,
+                "database": schema.database,
+            })).into_response(),
+            Err(e) => (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "ok": false, "error": format!("Connected but schema failed: {e}") })),
+            ).into_response(),
+        },
+    }
 }
 
 /// GET /api/db/{name}/schema — fetch schema for a named connection.

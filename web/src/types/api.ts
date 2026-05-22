@@ -308,10 +308,19 @@ export interface WsMessage {
 export interface DbConnection {
   name: string;
   driver: 'sqlite' | 'postgres' | 'mysql' | 'mongodb';
+  uri: string;
   database: string | null;
   read_only: boolean;
   max_rows: number;
   label: string;
+}
+
+export interface DbTestResult {
+  ok: boolean;
+  driver?: string;
+  database?: string | null;
+  tables?: string[];
+  error?: string;
 }
 
 export interface DbColumnInfo {

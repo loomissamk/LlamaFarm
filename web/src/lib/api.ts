@@ -20,8 +20,10 @@ import type {
   WorkspacePathCreateResponse,
   WorkspacePathDeleteResponse,
   DbConnectionsResponse,
+  DbConnection,
   DbSchema,
   DbQueryResult,
+  DbTestResult,
 } from '../types/api';
 import { clearToken, getToken, setToken } from './auth';
 
@@ -505,6 +507,31 @@ export function runDbQuery(
   return apiFetch<DbQueryResult>(`/api/db/${encodeURIComponent(name)}/query`, {
     method: 'POST',
     body: JSON.stringify({ query, max_rows: maxRows }),
+  });
+}
+
+export function addDbConnection(body: Omit<DbConnection, 'database'> & { database?: string | null }): Promise<{ status: string; connection: DbConnection }> {
+  return apiFetch('/api/db/connections', { method: 'POST', body: JSON.stringify(body) });
+}
+
+export function updateDbConnection(
+  name: string,
+  body: Partial<DbConnection>,
+): Promise<{ status: string; connection: DbConnection }> {
+  return apiFetch(`/api/db/connections/${encodeURIComponent(name)}`, {
+    method: 'PUT',
+    body: JSON.stringify(body),
+  });
+}
+
+export function removeDbConnection(name: string): Promise<{ status: string }> {
+  return apiFetch(`/api/db/connections/${encodeURIComponent(name)}`, { method: 'DELETE' });
+}
+
+export function testDbConnection(body: Partial<DbConnection>): Promise<DbTestResult> {
+  return apiFetch<DbTestResult>('/api/db/connections/test', {
+    method: 'POST',
+    body: JSON.stringify(body),
   });
 }
 
