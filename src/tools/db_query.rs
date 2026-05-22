@@ -21,9 +21,13 @@ impl DbQueryTool {
         let mut parts: Vec<String> = connections.iter().map(|c| {
             match c.driver {
                 DbDriver::Mongodb => format!(
-                    "'{}' (MongoDB/{}): JSON with fields: collection (required), filter, projection, sort, limit. \
-                     ALWAYS include projection to select only needed fields — omitting it may return huge 'text' blobs. \
-                     Two fast query patterns for the Papers collection: \
+                    "'{}' (MongoDB/{label}): Use this tool — NOT shell/curl — for any ArXiv paper queries. \
+                     This database contains 3.5M ArXiv papers. \
+                     JSON fields: collection (required), filter, projection, sort, limit. \
+                     ALWAYS include projection to select only needed fields — omitting it returns huge blobs. \
+                     Indexed fields (ONLY these are fast): _id, id, categories, $text (title+abstract). \
+                     Sort ONLY by {{\"_id\":-1}} for newest-first — sorting by date/submittedDate has no index and will time out. \
+                     Two fast query patterns: \
                      (1) Full-text search on title+abstract: {{\"collection\":\"Papers\",\
                      \"filter\":{{\"$text\":{{\"$search\":\"transformer attention\"}}}},\
                      \"projection\":{{\"title\":1,\"abstract\":1,\"categories\":1,\"_id\":0}},\"limit\":5}} \
@@ -31,7 +35,7 @@ impl DbQueryTool {
                      {{\"collection\":\"Papers\",\"filter\":{{\"categories\":{{\"$regex\":\"cs.AI\"}}}},\
                      \"projection\":{{\"title\":1,\"categories\":1,\"_id\":0}},\"sort\":{{\"_id\":-1}},\"limit\":5}}",
                     c.name,
-                    c.database.as_deref().unwrap_or("db")
+                    label = c.label.as_deref().unwrap_or(c.database.as_deref().unwrap_or("db"))
                 ),
                 DbDriver::Sqlite | DbDriver::Postgres | DbDriver::Mysql => format!(
                     "'{}' (SQL): pass a SELECT statement — e.g. SELECT col1, col2 FROM schema.table LIMIT 10",
