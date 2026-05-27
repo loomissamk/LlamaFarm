@@ -2415,6 +2415,9 @@ pub(crate) async fn run_tool_call_loop(
     let mut prior_no_tool_response_texts: Vec<String> = Vec::new();
     // Cumulative retry counter for trace events.
     let mut retry_count: usize = 0;
+    // How many times we've asked the model to create a task_plan before executing.
+    // After 2 failed attempts, stop blocking and let the model execute directly.
+    let mut auto_plan_retry_count: usize = 0;
     let mut recent_successful_tool_records: Vec<SuccessfulToolRecord> = Vec::new();
     let mut recent_failed_tool_records: Vec<FailedToolRecord> = Vec::new();
     // Counts consecutive iterations where web_search ran but web_fetch did not.
@@ -2827,12 +2830,15 @@ pub(crate) async fn run_tool_call_loop(
             }
         }
 
-        if should_require_task_plan_before_execution(
-            history,
-            &tool_calls,
-            &recent_successful_tool_records,
-        ) {
+        if auto_plan_retry_count < 2
+            && should_require_task_plan_before_execution(
+                history,
+                &tool_calls,
+                &recent_successful_tool_records,
+            )
+        {
             retry_count += 1;
+            auto_plan_retry_count += 1;
             missing_tool_call_retry_prompt = Some(build_auto_plan_retry_prompt());
             runtime_trace::record_event(
                 "auto_plan_retry_required",

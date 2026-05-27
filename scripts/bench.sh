@@ -212,11 +212,21 @@ def set_model(lf_host, model):
         print(f"  WARN: could not switch model: {e}")
         return False
 
-def ssh(ssh_target, cmd, timeout=120):
-    result = subprocess.run(
-        ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=5", ssh_target, cmd],
-        capture_output=True, text=True, timeout=timeout
-    )
+def _is_local(ssh_target):
+    """Return True if the target is the local machine (no SSH needed)."""
+    host = ssh_target.split("@")[-1] if "@" in ssh_target else ssh_target
+    return host in ("localhost", "127.0.0.1", "")
+
+def run_remote(ssh_target, cmd, timeout=120):
+    if _is_local(ssh_target):
+        result = subprocess.run(
+            ["bash", "-c", cmd], capture_output=True, text=True, timeout=timeout
+        )
+    else:
+        result = subprocess.run(
+            ["ssh", "-o", "StrictHostKeyChecking=no", "-o", "ConnectTimeout=5", ssh_target, cmd],
+            capture_output=True, text=True, timeout=timeout,
+        )
     return result.stdout.strip(), result.returncode
 
 def run_lf_agent(ssh_target, model, prompt, timeout):
@@ -224,7 +234,7 @@ def run_lf_agent(ssh_target, model, prompt, timeout):
     escaped = prompt.replace("'", "'\\''")
     cmd = f"docker exec LlamaFarm llamafarm agent --model {shlex.quote(model)} -m '{escaped}' 2>&1"
     try:
-        out, rc = ssh(ssh_target, cmd, timeout=timeout)
+        out, rc = run_remote(ssh_target, cmd, timeout=timeout)
         return out, rc == 0
     except subprocess.TimeoutExpired:
         return "TIMEOUT", False
@@ -265,7 +275,7 @@ def run_int_test(ssh_target, lf_host, model, tk, td, timeout):
     set_model(lf_host, model)
     # Clean up any leftover from previous run
     if td.get("cleanup_cmd"):
-        ssh(ssh_target, td["cleanup_cmd"], timeout=15)
+        run_remote(ssh_target, td["cleanup_cmd"], timeout=15)
 
     t0 = time.time()
     out, _ = run_lf_agent(ssh_target, model, td["prompt"], timeout)
@@ -275,7 +285,7 @@ def run_int_test(ssh_target, lf_host, model, tk, td, timeout):
         return {"status": "TIMEOUT", "elapsed": elapsed, "output": ""}
 
     # Verify side-effect
-    verify_out, _ = ssh(ssh_target, td["verify_cmd"], timeout=15)
+    verify_out, _ = run_remote(ssh_target, td["verify_cmd"], timeout=15)
     passed = "PASS" in verify_out
 
     return {
