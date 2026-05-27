@@ -181,6 +181,17 @@ export function addFederationManualPeer(endpoint: string): Promise<{ status: str
   });
 }
 
+export function getDelegationEnabled(): Promise<{ enabled: boolean }> {
+  return apiFetch('/api/federation/delegation');
+}
+
+export function setDelegationEnabled(enabled: boolean): Promise<{ enabled: boolean }> {
+  return apiFetch('/api/federation/delegation', {
+    method: 'PUT',
+    body: JSON.stringify({ enabled }),
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Config
 // ---------------------------------------------------------------------------

@@ -2393,6 +2393,69 @@ pub async fn handle_api_federation_peer_add(
     }
 }
 
+/// GET /api/federation/delegation — read delegation-enabled flag
+pub async fn handle_api_federation_delegation_get(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    if let Err(e) = require_auth(&state, &headers) {
+        return e.into_response();
+    }
+    let enabled = state.config.lock().federation.enable_delegation;
+    Json(serde_json::json!({ "enabled": enabled })).into_response()
+}
+
+/// PUT /api/federation/delegation — toggle delegation tools on/off
+pub async fn handle_api_federation_delegation_put(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    if let Err(e) = require_auth(&state, &headers) {
+        return e.into_response();
+    }
+    let Some(enabled) = body.get("enabled").and_then(|v| v.as_bool()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "expected {\"enabled\": bool}"})),
+        )
+            .into_response();
+    };
+
+    let new_config = {
+        let mut cfg = state.config.lock().clone();
+        cfg.federation.enable_delegation = enabled;
+        cfg
+    };
+
+    let runtime_snapshot = match super::build_gateway_runtime_snapshot_with_federation(
+        &new_config,
+        state.federation.as_ref().map(|f| f.remote_adapter()),
+    ) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": format!("{error}")})),
+            )
+                .into_response();
+        }
+    };
+
+    if let Err(e) = new_config.save().await {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": format!("Failed to save config: {e}")})),
+        )
+            .into_response();
+    }
+
+    *state.config.lock() = new_config;
+    state.replace_runtime_snapshot(runtime_snapshot);
+
+    Json(serde_json::json!({ "enabled": enabled })).into_response()
+}
+
 /// GET /federation/health — private/LAN-only worker health probe.
 pub async fn handle_federation_health(
     State(state): State<AppState>,

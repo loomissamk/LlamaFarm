@@ -11,8 +11,7 @@ import {
   Lock,
   ChevronLeft,
   ChevronRight as ChevronRightIcon,
-  ChevronsLeft,
-  ChevronsRight,
+
   Plus,
   Trash2,
   X,
@@ -305,74 +304,69 @@ function SchemaTree({ schema, activeTable, onClickTable }: {
   );
 }
 
-// ── Results table with pagination ─────────────────────────────────────────────
+// ── Pagination helpers ────────────────────────────────────────────────────────
 
-const PAGE_SIZE = 25;
+const PAGE_SIZES = [25, 50, 100, 250] as const;
 
-function ResultsTable({ result }: { result: DbQueryResult }) {
-  const [page, setPage] = useState(0);
-  const totalPages = Math.max(1, Math.ceil(result.rows.length / PAGE_SIZE));
-  const pageRows = result.rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-  useEffect(() => { setPage(0); }, [result]);
+/** Inject skip+limit into a query string without touching the user's editor text. */
+function injectPagination(query: string, driver: string, offset: number, pageSize: number): string {
+  if (driver === 'mongodb') {
+    try {
+      const parsed = JSON.parse(query);
+      parsed.limit = pageSize;
+      if (offset > 0) parsed.skip = offset; else delete parsed.skip;
+      return JSON.stringify(parsed, null, 2);
+    } catch { return query; }
+  }
+  // SQL: strip existing LIMIT/OFFSET, then append
+  const stripped = query
+    .replace(/\s+LIMIT\s+\d+(\s+OFFSET\s+\d+)?/gi, '')
+    .replace(/\s+OFFSET\s+\d+/gi, '')
+    .trimEnd().replace(/;$/, '');
+  return offset > 0
+    ? `${stripped}\nLIMIT ${pageSize} OFFSET ${offset};`
+    : `${stripped}\nLIMIT ${pageSize};`;
+}
 
+// ── Results table (display only — pagination is handled by DatabasePage) ──────
+
+function ResultsTable({ result, offset }: { result: DbQueryResult; offset: number }) {
   if (result.row_count === 0) return <p className="text-gray-500 text-sm p-4">No rows returned.</p>;
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
-      {/* Pagination toolbar */}
-      <div className="flex items-center gap-2 px-3 py-1.5 border-b border-gray-800 bg-gray-950 flex-shrink-0 text-xs text-gray-400">
-        <span className="font-medium text-gray-300">{result.row_count.toLocaleString()} rows</span>
-        {result.truncated && <span className="text-yellow-500">· server limit reached</span>}
-        <div className="ml-auto flex items-center gap-1">
-          <button onClick={() => setPage(0)} disabled={page === 0} className="p-0.5 hover:text-white disabled:opacity-25 rounded">
-            <ChevronsLeft className="h-3.5 w-3.5" />
-          </button>
-          <button onClick={() => setPage((p) => p - 1)} disabled={page === 0} className="p-0.5 hover:text-white disabled:opacity-25 rounded">
-            <ChevronLeft className="h-3.5 w-3.5" />
-          </button>
-          <span className="px-2 tabular-nums text-gray-300">
-            {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, result.row_count)} / {result.row_count}
-          </span>
-          <button onClick={() => setPage((p) => p + 1)} disabled={page >= totalPages - 1} className="p-0.5 hover:text-white disabled:opacity-25 rounded">
-            <ChevronRightIcon className="h-3.5 w-3.5" />
-          </button>
-          <button onClick={() => setPage(totalPages - 1)} disabled={page >= totalPages - 1} className="p-0.5 hover:text-white disabled:opacity-25 rounded">
-            <ChevronsRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
-
-      <div className="overflow-auto flex-1">
-        <table className="text-xs font-mono border-collapse" style={{ minWidth: '100%' }}>
-          <thead className="sticky top-0 bg-gray-900 z-10">
-            <tr>
-              <th className="px-2 py-1.5 text-gray-600 border-b border-gray-700 w-8 text-right select-none">#</th>
-              {result.columns.map((col) => (
-                <th key={col} className="text-left px-3 py-1.5 text-gray-300 border-b border-gray-700 whitespace-nowrap font-semibold">
-                  {col}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {pageRows.map((row, ri) => (
-              <tr key={ri} className="hover:bg-gray-800/40 border-b border-gray-800/50">
-                <td className="px-2 py-1 text-gray-700 text-right tabular-nums select-none align-top">
-                  {page * PAGE_SIZE + ri + 1}
-                </td>
-                {row.map((cell, ci) => {
-                  const raw = cell === null ? null : typeof cell === 'object' ? JSON.stringify(cell) : String(cell);
-                  return (
-                    <td key={ci} className="px-3 py-1 align-top" style={{ maxWidth: 280 }}>
-                      <CellValue raw={raw} />
-                    </td>
-                  );
-                })}
-              </tr>
+    <div className="overflow-auto flex-1 relative">
+      <table className="text-xs font-mono border-collapse" style={{ minWidth: 'max-content', width: '100%' }}>
+        <thead className="sticky top-0 z-20">
+          <tr>
+            {/* sticky # column */}
+            <th className="sticky left-0 z-30 bg-gray-900 px-2 py-1.5 text-gray-600 border-b border-r border-gray-700 w-10 text-right select-none">
+              #
+            </th>
+            {result.columns.map((col) => (
+              <th key={col} className="bg-gray-900 text-left px-3 py-1.5 text-gray-300 border-b border-gray-700 whitespace-nowrap font-semibold">
+                {col}
+              </th>
             ))}
-          </tbody>
-        </table>
-      </div>
+          </tr>
+        </thead>
+        <tbody>
+          {result.rows.map((row, ri) => (
+            <tr key={ri} className="hover:bg-gray-800/50 border-b border-gray-800/40 group">
+              <td className="sticky left-0 z-10 bg-gray-950 group-hover:bg-gray-800/50 px-2 py-1 text-gray-700 text-right tabular-nums select-none align-top border-r border-gray-800">
+                {offset + ri + 1}
+              </td>
+              {row.map((cell, ci) => {
+                const raw = cell === null ? null : typeof cell === 'object' ? JSON.stringify(cell) : String(cell);
+                return (
+                  <td key={ci} className="px-3 py-1 align-top max-w-xs">
+                    <CellValue raw={raw} />
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -380,8 +374,38 @@ function ResultsTable({ result }: { result: DbQueryResult }) {
 function CellValue({ raw }: { raw: string | null }) {
   const [expanded, setExpanded] = useState(false);
   if (raw === null) return <span className="text-gray-600 italic">NULL</span>;
-  const long = raw.length > 280;
-  const shown = long && !expanded ? raw.slice(0, 280) + '…' : raw;
+
+  const isJsonObj = (raw.startsWith('{') || raw.startsWith('[')) && raw.length > 4;
+  const TRUNCATE = 120;
+  const long = raw.length > TRUNCATE;
+
+  // Collapsed JSON: show a summary badge instead of a blob
+  if (isJsonObj && !expanded) {
+    let summary = raw.startsWith('[') ? '[ … ]' : '{ … }';
+    try {
+      const p = JSON.parse(raw);
+      if (Array.isArray(p)) summary = `[ ${p.length} item${p.length !== 1 ? 's' : ''} ]`;
+      else { const keys = Object.keys(p); summary = `{ ${keys.slice(0, 3).join(', ')}${keys.length > 3 ? ', …' : ''} }`; }
+    } catch { /* leave default */ }
+    return (
+      <span className="text-blue-400/70 italic cursor-pointer hover:text-blue-300 select-none" onClick={() => setExpanded(true)}>
+        {summary}
+      </span>
+    );
+  }
+
+  if (isJsonObj && expanded) {
+    let pretty = raw;
+    try { pretty = JSON.stringify(JSON.parse(raw), null, 2); } catch { /* use raw */ }
+    return (
+      <span className="text-gray-300 break-all whitespace-pre-wrap font-mono text-xs">
+        {pretty}
+        <button onClick={() => setExpanded(false)} className="ml-2 text-blue-500 hover:text-blue-400 text-xs underline not-italic">less</button>
+      </span>
+    );
+  }
+
+  const shown = long && !expanded ? raw.slice(0, TRUNCATE) + '…' : raw;
   return (
     <span className="text-gray-300 break-all">
       {shown}
@@ -410,7 +434,8 @@ export default function DatabasePage() {
   const [activeTable, setActiveTable] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
-  const [limit, setLimit] = useState(100);
+  const [pageSize, setPageSize] = useState<number>(50);
+  const [pageOffset, setPageOffset] = useState(0);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<DbQueryResult | null>(null);
   const [queryError, setQueryError] = useState<string | null>(null);
@@ -440,17 +465,28 @@ export default function DatabasePage() {
       .finally(() => setLoadingSchema(false));
   }, [activeConn]);
 
-  const runQuery = useCallback(async (q: string, lim: number, connName: string) => {
+  const runQuery = useCallback(async (q: string, connName: string, offset: number, ps: number) => {
     if (!connName || !q.trim()) return;
+    const conn = connections.find((c) => c.name === connName);
+    const paginated = conn ? injectPagination(q, conn.driver, offset, ps) : q;
     setRunning(true); setResult(null); setQueryError(null);
-    try { setResult(await runDbQuery(connName, q, lim)); }
+    try { setResult(await runDbQuery(connName, paginated, ps)); }
     catch (e) { setQueryError(String(e)); }
     finally { setRunning(false); }
-  }, []);
+  }, [connections]);
 
   const handleRun = useCallback(() => {
-    if (activeConn && query.trim()) runQuery(query, limit, activeConn);
-  }, [activeConn, query, limit, runQuery]);
+    if (activeConn && query.trim()) {
+      setPageOffset(0);
+      runQuery(query, activeConn, 0, pageSize);
+    }
+  }, [activeConn, query, pageSize, runQuery]);
+
+  const handlePage = useCallback((newOffset: number) => {
+    if (!activeConn || !query.trim()) return;
+    setPageOffset(newOffset);
+    runQuery(query, activeConn, newOffset, pageSize);
+  }, [activeConn, query, pageSize, runQuery]);
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); handleRun(); }
@@ -462,11 +498,12 @@ export default function DatabasePage() {
     if (!conn || !activeConn) return;
     setActiveTable(table.name);
     const q = conn.driver === 'mongodb'
-      ? JSON.stringify({ collection: table.name, filter: {}, limit }, null, 2)
-      : `SELECT *\nFROM ${table.name}\nLIMIT ${limit};`;
+      ? JSON.stringify({ collection: table.name, filter: {} }, null, 2)
+      : `SELECT *\nFROM ${table.name};`;
     setQuery(q);
-    runQuery(q, limit, activeConn);
-  }, [activeConn, connections, limit, runQuery]);
+    setPageOffset(0);
+    runQuery(q, activeConn, 0, pageSize);
+  }, [activeConn, connections, pageSize, runQuery]);
 
   const handleRemoveConn = async (name: string) => {
     try {
@@ -596,8 +633,8 @@ export default function DatabasePage() {
             ref={textareaRef}
             className="w-full h-24 bg-transparent text-sm font-mono text-gray-200 px-3 py-2 resize-none focus:outline-none"
             placeholder={isMongo
-              ? `{"collection": "${schema?.tables[0]?.name ?? 'collection'}", "filter": {}, "limit": ${limit}}`
-              : `SELECT * FROM ${schema?.tables[0]?.name ?? 'table_name'} LIMIT ${limit};`}
+              ? `{"collection": "${schema?.tables[0]?.name ?? 'collection'}", "filter": {}}`
+              : `SELECT * FROM ${schema?.tables[0]?.name ?? 'table_name'};`}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
@@ -613,18 +650,15 @@ export default function DatabasePage() {
               Run
             </button>
             <div className="flex items-center gap-1 text-xs text-gray-500">
-              <span>Limit</span>
-              <input
-                type="number" min={1} max={5000} value={limit}
-                onChange={(e) => setLimit(Math.max(1, parseInt(e.target.value) || 100))}
-                className="w-16 bg-gray-800 border border-gray-700 rounded px-1.5 py-0.5 text-gray-300 font-mono focus:outline-none focus:border-blue-500"
-              />
+              <span>Page</span>
+              <select
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value))}
+                className="bg-gray-800 border border-gray-700 rounded px-1.5 py-0.5 text-gray-300 font-mono focus:outline-none focus:border-blue-500 text-xs"
+              >
+                {PAGE_SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
             </div>
-            {result && !running && (
-              <span className="ml-auto text-xs text-gray-500">
-                {result.row_count.toLocaleString()} rows{result.truncated ? ' · limited' : ''}
-              </span>
-            )}
           </div>
         </div>
 
@@ -636,7 +670,37 @@ export default function DatabasePage() {
               <pre className="whitespace-pre-wrap font-mono text-xs">{queryError}</pre>
             </div>
           )}
-          {result && !queryError && <ResultsTable result={result} />}
+          {result && !queryError && (
+            <>
+              {/* Pagination toolbar */}
+              <div className="flex items-center gap-2 px-3 py-1.5 border-b border-gray-800 bg-gray-950 flex-shrink-0 text-xs text-gray-400">
+                <span className="tabular-nums text-gray-300 font-medium">
+                  {pageOffset + 1}–{pageOffset + result.row_count}
+                </span>
+                {result.truncated && <span className="text-yellow-500">· limit reached</span>}
+                {result.row_count === 0 && <span className="text-gray-500">no rows</span>}
+                <div className="ml-auto flex items-center gap-1">
+                  <button
+                    onClick={() => handlePage(Math.max(0, pageOffset - pageSize))}
+                    disabled={running || pageOffset === 0}
+                    className="p-0.5 hover:text-white disabled:opacity-25 rounded flex items-center gap-0.5"
+                    title="Previous page"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" /> Prev
+                  </button>
+                  <button
+                    onClick={() => handlePage(pageOffset + pageSize)}
+                    disabled={running || result.row_count < pageSize}
+                    className="p-0.5 hover:text-white disabled:opacity-25 rounded flex items-center gap-0.5"
+                    title="Next page"
+                  >
+                    Next <ChevronRightIcon className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+              <ResultsTable result={result} offset={pageOffset} />
+            </>
+          )}
           {running && (
             <div className="flex items-center justify-center flex-1 text-gray-400 gap-2 text-sm">
               <Loader2 className="h-4 w-4 animate-spin" /> Running…

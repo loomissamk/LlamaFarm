@@ -33,7 +33,7 @@ OLLAMA_HOST=""
 SSH_TARGET="${LF_SSH:-bat@192.168.1.154}"
 MODELS=""
 TESTS="shell,websearch,taskplan,dbquery,int_shell,int_file"
-TIMEOUT=180
+TIMEOUT=300
 OUT_FILE=""
 NO_INTEGRATION=0
 
@@ -148,9 +148,9 @@ INT_SUITE = {
     },
     "int_file": {
         "label": "INT: file write",
-        "prompt": "Use file_write to write 'bench_file_ok' to /tmp/bench_int_file.txt",
-        "verify_cmd": "docker exec LlamaFarm grep -q bench_file_ok /tmp/bench_int_file.txt && echo PASS || echo FAIL",
-        "cleanup_cmd": "docker exec LlamaFarm rm -f /tmp/bench_int_file.txt",
+        "prompt": "Use file_write to write the text 'bench_file_ok' to the file bench_int_file.txt",
+        "verify_cmd": "docker exec LlamaFarm grep -q bench_file_ok /llamafarm-data/workspace/bench_int_file.txt && echo PASS || echo FAIL",
+        "cleanup_cmd": "docker exec LlamaFarm rm -f /llamafarm-data/workspace/bench_int_file.txt",
     },
     "int_plan": {
         "label": "INT: plan+execute",
@@ -365,6 +365,18 @@ for model in all_models:
     row_str += f" {passed}/{total}"
     print(row_str)
     results[model] = row
+
+    # Unload model from VRAM before testing the next one to avoid contention.
+    try:
+        import urllib.request as _ur, json as _json
+        _req = _ur.Request(
+            f"{ollama_host}/api/generate",
+            data=_json.dumps({"model": model, "keep_alive": 0}).encode(),
+            method="POST",
+        )
+        _ur.urlopen(_req, timeout=10)
+    except Exception:
+        pass
 
 print("  " + "─" * (len(hdr) - 2))
 print()

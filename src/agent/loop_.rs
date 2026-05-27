@@ -225,6 +225,7 @@ const REPEATED_FILE_WRITE_STALL_THRESHOLD: usize = 3;
 const AUTO_PLAN_RETRY_LIMIT: usize = 4;
 const WEB_SEARCH_WITHOUT_FETCH_STREAK_LIMIT: usize = 3;
 const DUPLICATE_TOOL_CALL_HARD_EXIT_STREAK: usize = 4;
+const COORDINATION_STATUS_POLL_STREAK_LIMIT: usize = 2;
 const MISSING_TOOL_CALL_RETRY_PROMPT: &str = "Internal correction: stay on the current user task. Your last reply implied follow-up action, but no valid tool call was emitted. If another tool step is still required, emit that tool call now and nothing else. For shell actions, prefer a single real command or the runtime's canonical shell tool syntax; do not wrap it in markdown, do not describe what you would run, and do not switch topics. If file creation or editing is needed, prefer the dedicated file tools. If shell-level file creation is still required, use a direct command and, for heredocs, use a quoted delimiter like << 'EOF'. If no tool is needed, provide the complete final answer now and do not defer action.";
 const DUPLICATE_TOOL_CALL_RETRY_PROMPT: &str = "Internal correction: the requested tool action was already completed earlier in this turn. Do not repeat the same tool call. Use the existing tool results and provide the final answer now.";
 const TOOL_UNAVAILABLE_RETRY_PROMPT_PREFIX: &str = "Internal correction: your prior reply claimed required tools were unavailable. Use only the runtime-allowed tools listed below. If tool use is needed, emit the real tool call now instead of refusing, narrating, or giving an example.";
@@ -2426,6 +2427,7 @@ pub(crate) async fn run_tool_call_loop(
     // Counts consecutive iterations where web_search ran but web_fetch did not.
     // Resets to 0 as soon as any web_fetch succeeds in an iteration.
     let mut consecutive_web_searches_without_fetch: usize = 0;
+    let mut consecutive_coordination_status_only_iterations: usize = 0;
     // Tracks (tool_name, normalized_error_prefix) for the last failed iteration to
     // detect when the same tool keeps failing with the same error class.
     let mut last_failure_signature: Option<(String, String)> = None;
@@ -3705,6 +3707,19 @@ pub(crate) async fn run_tool_call_loop(
             consecutive_web_searches_without_fetch = 0;
         }
 
+        // Detect model polling delegate_coordination_status in a loop with no other action.
+        // This happens when the model tries to find delegate workers that don't exist.
+        let iteration_was_coordination_status_only = !current_successful_tool_records.is_empty()
+            && current_successful_tool_records
+                .iter()
+                .all(|r| r.name == "delegate_coordination_status");
+        if iteration_was_coordination_status_only {
+            consecutive_coordination_status_only_iterations =
+                consecutive_coordination_status_only_iterations.saturating_add(1);
+        } else {
+            consecutive_coordination_status_only_iterations = 0;
+        }
+
         if !current_successful_tool_records.is_empty() {
             recent_successful_tool_records.extend(current_successful_tool_records);
             let recent_len = recent_successful_tool_records.len();
@@ -3863,6 +3878,20 @@ pub(crate) async fn run_tool_call_loop(
                         build_task_plan_execution_followup_prompt(&recent_successful_tool_records)
                     })
                 }
+            } else if consecutive_coordination_status_only_iterations
+                >= COORDINATION_STATUS_POLL_STREAK_LIMIT
+            {
+                // Model is polling delegate_coordination_status in a loop with no other work.
+                // This typically means it is waiting for delegate workers that don't exist.
+                // Force it to proceed with direct execution.
+                Some(format!(
+                    "STOP. You have called delegate_coordination_status {} times in a row without \
+                     taking any other action. No delegate workers are waiting for tasks. \
+                     Do NOT call delegate_coordination_status again. \
+                     Complete the task yourself using your available tools (shell, file_write, task_plan, etc.) \
+                     — do not wait for or attempt to delegate to other agents.",
+                    consecutive_coordination_status_only_iterations
+                ))
             } else if iteration_executed_non_plan_tool {
                 let last_was_db_query_with_rows = recent_successful_tool_records
                     .last()

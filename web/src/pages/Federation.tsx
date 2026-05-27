@@ -13,7 +13,7 @@ import {
   Wrench,
   XCircle,
 } from 'lucide-react';
-import { addFederationManualPeer, getFederationPeers, updateFederationPeerHints, updateFederationPeerRole } from '@/lib/api';
+import { addFederationManualPeer, getDelegationEnabled, getFederationPeers, setDelegationEnabled, updateFederationPeerHints, updateFederationPeerRole } from '@/lib/api';
 import {
   loadFederationPeerSelections,
   loadFederationTasksBySession,
@@ -87,6 +87,8 @@ export default function FederationPage() {
   const [addingPeer, setAddingPeer] = useState(false);
   const [addPeerError, setAddPeerError] = useState<string | null>(null);
   const manualPeerRef = useRef<HTMLInputElement>(null);
+  const [delegationEnabled, setDelegationEnabledState] = useState(false);
+  const [delegationToggling, setDelegationToggling] = useState(false);
   const [selectedPeerIdsBySession, setSelectedPeerIdsBySession] = useState<
     Record<string, string[]>
   >(() => loadFederationPeerSelections());
@@ -110,6 +112,21 @@ export default function FederationPage() {
   useEffect(() => {
     persistActiveChatSessionId(selectedSessionId);
   }, [selectedSessionId]);
+
+  useEffect(() => {
+    void getDelegationEnabled()
+      .then((res) => setDelegationEnabledState(res.enabled))
+      .catch(() => {/* ignore — old server without endpoint */});
+  }, []);
+
+  const handleDelegationToggle = () => {
+    const next = !delegationEnabled;
+    setDelegationToggling(true);
+    void setDelegationEnabled(next)
+      .then((res) => setDelegationEnabledState(res.enabled))
+      .catch(() => {/* ignore */})
+      .finally(() => setDelegationToggling(false));
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -439,26 +456,41 @@ export default function FederationPage() {
                 </p>
               </div>
 
-              <button
-                onClick={() => {
-                  setLoading(true);
-                  void getFederationPeers()
-                    .then((response) => {
-                      setFederation(response);
-                      setError(null);
-                    })
-                    .catch(() => {
-                      setError('Failed to load federation peers.');
-                    })
-                    .finally(() => {
-                      setLoading(false);
-                    });
-                }}
-                className="inline-flex items-center gap-2 rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-gray-200 transition-colors hover:border-cyan-400 hover:text-white"
-              >
-                <RefreshCw className="h-4 w-4" />
-                Refresh
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleDelegationToggle}
+                  disabled={delegationToggling}
+                  title={delegationEnabled ? 'Delegation ON — click to disable' : 'Delegation OFF — click to enable'}
+                  className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-all disabled:opacity-50 ${
+                    delegationEnabled
+                      ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-300 shadow-[0_0_8px_rgba(34,211,238,0.25)]'
+                      : 'border-gray-700 bg-gray-900 text-gray-400 hover:border-gray-500 hover:text-gray-200'
+                  }`}
+                >
+                  <span className={`h-2 w-2 rounded-full transition-colors ${delegationEnabled ? 'bg-cyan-400' : 'bg-gray-600'}`} />
+                  Delegate {delegationEnabled ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  onClick={() => {
+                    setLoading(true);
+                    void getFederationPeers()
+                      .then((response) => {
+                        setFederation(response);
+                        setError(null);
+                      })
+                      .catch(() => {
+                        setError('Failed to load federation peers.');
+                      })
+                      .finally(() => {
+                        setLoading(false);
+                      });
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm text-gray-200 transition-colors hover:border-cyan-400 hover:text-white"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Refresh
+                </button>
+              </div>
             </div>
 
             <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

@@ -1291,6 +1291,9 @@ pub struct FederationConfig {
     /// Allow this node to accept and initiate remote subagent tasks.
     #[serde(default = "default_true")]
     pub allow_remote_subagents: bool,
+    /// Allow the agent to use delegation and subagent tools. Off by default.
+    #[serde(default)]
+    pub enable_delegation: bool,
 }
 
 fn default_federation_node_name() -> String {
@@ -1322,6 +1325,7 @@ impl Default for FederationConfig {
             manual_peers: Vec::new(),
             default_role: FederationRole::default(),
             allow_remote_subagents: true,
+            enable_delegation: false,
         }
     }
 }

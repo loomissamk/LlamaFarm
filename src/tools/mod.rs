@@ -527,8 +527,8 @@ pub fn all_tools_with_runtime_and_federation(
         }
     }
 
-    // Add delegation and sub-agent orchestration tools when agents are configured
-    if !agents.is_empty() || federation.is_some() {
+    // Add delegation and sub-agent orchestration tools when agents are configured and delegation is enabled
+    if root_config.federation.enable_delegation && (!agents.is_empty() || federation.is_some()) {
         let delegate_agents: HashMap<String, DelegateAgentConfig> = agents
             .iter()
             .map(|(name, cfg)| (name.clone(), cfg.clone()))

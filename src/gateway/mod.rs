@@ -899,6 +899,10 @@ pub async fn run_gateway(host: &str, port: u16, config: Config) -> Result<()> {
         .route("/api/health", get(api::handle_api_health))
         .route("/api/federation/peers", get(api::handle_api_federation_peers).post(api::handle_api_federation_peer_add))
         .route(
+            "/api/federation/delegation",
+            get(api::handle_api_federation_delegation_get).put(api::handle_api_federation_delegation_put),
+        )
+        .route(
             "/api/federation/peers/{peer_id}/role",
             put(api::handle_api_federation_peer_role_put),
         )
