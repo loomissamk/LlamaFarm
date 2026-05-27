@@ -1035,6 +1035,21 @@ pub(super) fn canonicalize_json_for_tool_signature(value: &serde_json::Value) ->
     }
 }
 
+fn canonicalize_web_search_signature(arguments: &serde_json::Value) -> serde_json::Value {
+    let mut canonical = canonicalize_json_for_tool_signature(arguments);
+    if let Some(obj) = canonical.as_object_mut() {
+        if let Some(hint) = obj.get("hint").and_then(|v| v.as_str()) {
+            let normalized = hint.trim().to_ascii_lowercase();
+            obj.insert("hint".to_string(), serde_json::Value::String(normalized));
+        }
+        if let Some(query) = obj.get("query").and_then(|v| v.as_str()) {
+            let normalized = query.trim().to_ascii_lowercase();
+            obj.insert("query".to_string(), serde_json::Value::String(normalized));
+        }
+    }
+    canonical
+}
+
 fn normalize_browser_action_for_signature(action: &str) -> String {
     action.trim().to_ascii_lowercase().replace('-', "_")
 }
@@ -1109,6 +1124,7 @@ pub(super) fn tool_call_signature(name: &str, arguments: &serde_json::Value) -> 
     let canonical_args = match normalized_name.as_str() {
         "browser" => canonicalize_browser_signature(arguments),
         "browser_open" => canonicalize_browser_open_signature(arguments),
+        "web_search_tool" => canonicalize_web_search_signature(arguments),
         _ => canonicalize_json_for_tool_signature(arguments),
     };
     let args_json = serde_json::to_string(&canonical_args).unwrap_or_else(|_| "{}".to_string());
