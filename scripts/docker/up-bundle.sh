@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BASE_COMPOSE="$ROOT_DIR/docker-compose.bundle.yml"
 GPU_MODE="${LLAMAFARM_GPU_MODE:-auto}"
-DEFAULT_PULL_MODELS="devstral-small-2:latest,qwen3-coder:30b,gpt-oss:20b,devstral-2:123b-cloud,gemma4:e2b"
+DEFAULT_PULL_MODELS=""
 OLLAMA_IMAGE_DEFAULT="ollama/ollama:latest"
 OLLAMA_IMAGE_ROCM="ollama/ollama:rocm"
 TMP_OVERRIDE=""
