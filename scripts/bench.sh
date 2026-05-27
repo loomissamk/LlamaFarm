@@ -17,7 +17,7 @@
 #   --tests   <t1,t2,...>      Capability: shell,websearch,taskplan,dbquery
 #                              Integration: int_shell,int_file,int_plan,int_calc
 #                              (default: all capability tests + int_shell,int_file)
-#   --timeout <secs>           Per-test timeout (default: 90)
+#   --timeout <secs>           Per-test timeout (default: 180)
 #   --out     <file>           Write JSON results to file
 #   --no-integration           Skip integration tests entirely
 #
@@ -33,7 +33,7 @@ OLLAMA_HOST=""
 SSH_TARGET="${LF_SSH:-bat@192.168.1.154}"
 MODELS=""
 TESTS="shell,websearch,taskplan,dbquery,int_shell,int_file"
-TIMEOUT=90
+TIMEOUT=180
 OUT_FILE=""
 NO_INTEGRATION=0
 

@@ -219,9 +219,12 @@ tokio::task_local! {
 
 const AUTO_CRON_DELIVERY_CHANNELS: &[&str] = &["telegram", "discord", "slack", "mattermost"];
 
-const NON_CLI_APPROVAL_WAIT_TIMEOUT_SECS: u64 = 300;
+const NON_CLI_APPROVAL_WAIT_TIMEOUT_SECS: u64 = 900;
 const NON_CLI_APPROVAL_POLL_INTERVAL_MS: u64 = 250;
 const REPEATED_FILE_WRITE_STALL_THRESHOLD: usize = 3;
+const AUTO_PLAN_RETRY_LIMIT: usize = 4;
+const WEB_SEARCH_WITHOUT_FETCH_STREAK_LIMIT: usize = 3;
+const DUPLICATE_TOOL_CALL_HARD_EXIT_STREAK: usize = 4;
 const MISSING_TOOL_CALL_RETRY_PROMPT: &str = "Internal correction: stay on the current user task. Your last reply implied follow-up action, but no valid tool call was emitted. If another tool step is still required, emit that tool call now and nothing else. For shell actions, prefer a single real command or the runtime's canonical shell tool syntax; do not wrap it in markdown, do not describe what you would run, and do not switch topics. If file creation or editing is needed, prefer the dedicated file tools. If shell-level file creation is still required, use a direct command and, for heredocs, use a quoted delimiter like << 'EOF'. If no tool is needed, provide the complete final answer now and do not defer action.";
 const DUPLICATE_TOOL_CALL_RETRY_PROMPT: &str = "Internal correction: the requested tool action was already completed earlier in this turn. Do not repeat the same tool call. Use the existing tool results and provide the final answer now.";
 const TOOL_UNAVAILABLE_RETRY_PROMPT_PREFIX: &str = "Internal correction: your prior reply claimed required tools were unavailable. Use only the runtime-allowed tools listed below. If tool use is needed, emit the real tool call now instead of refusing, narrating, or giving an example.";
@@ -2416,7 +2419,7 @@ pub(crate) async fn run_tool_call_loop(
     // Cumulative retry counter for trace events.
     let mut retry_count: usize = 0;
     // How many times we've asked the model to create a task_plan before executing.
-    // After 2 failed attempts, stop blocking and let the model execute directly.
+    // After a few failed attempts, stop blocking and let the model execute directly.
     let mut auto_plan_retry_count: usize = 0;
     let mut recent_successful_tool_records: Vec<SuccessfulToolRecord> = Vec::new();
     let mut recent_failed_tool_records: Vec<FailedToolRecord> = Vec::new();
@@ -2429,9 +2432,10 @@ pub(crate) async fn run_tool_call_loop(
     let mut consecutive_same_failure_count: usize = 0;
     let mut prompt_tool_fallback_used = false;
     // Counts consecutive iterations where ALL tool calls were duplicates (nothing new ran).
-    // After the one-shot retry prompt fails to unstick the model, we hard-exit to avoid
-    // burning the entire context window on the same tool call forever.
+    // After the retry prompt fails to unstick the model several times, hard-exit to
+    // avoid burning the entire context window on the same tool call forever.
     let mut consecutive_all_duplicate_iterations: usize = 0;
+    let mut early_exit_reason: Option<(&'static str, String)> = None;
     let bypass_non_cli_approval_for_turn =
         approval.is_some_and(|mgr| channel_name != "cli" && mgr.consume_non_cli_allow_all_once());
     if bypass_non_cli_approval_for_turn {
@@ -2830,7 +2834,7 @@ pub(crate) async fn run_tool_call_loop(
             }
         }
 
-        if auto_plan_retry_count < 2
+        if auto_plan_retry_count < AUTO_PLAN_RETRY_LIMIT
             && should_require_task_plan_before_execution(
                 history,
                 &tool_calls,
@@ -3825,9 +3829,10 @@ pub(crate) async fn run_tool_call_loop(
             // Prefer web-research continuation whenever the latest search still
             // has relevant, unfetched URLs for the current request.
             if iteration_had_web_search_without_fetch {
-                // After 2+ consecutive searches without any fetch, emit a hard override
+                // After a few consecutive searches without any fetch, emit a hard override
                 // prompt so the model cannot search again before fetching at least one URL.
-                if consecutive_web_searches_without_fetch >= 2 {
+                if consecutive_web_searches_without_fetch >= WEB_SEARCH_WITHOUT_FETCH_STREAK_LIMIT
+                {
                     let force_urls = extract_candidate_urls_from_search_output(
                         recent_successful_tool_records
                             .iter()
@@ -3933,9 +3938,11 @@ pub(crate) async fn run_tool_call_loop(
             consecutive_all_duplicate_iterations = 0;
         }
 
-        // Hard-exit if the model has produced nothing but duplicate tool calls for 2+
-        // consecutive iterations after the one-shot retry prompt already fired.
-        if duplicate_tool_call_retry_used && consecutive_all_duplicate_iterations >= 2 {
+        // Hard-exit if the model has produced nothing but duplicate tool calls for several
+        // consecutive iterations after the retry prompt already fired.
+        if duplicate_tool_call_retry_used
+            && consecutive_all_duplicate_iterations >= DUPLICATE_TOOL_CALL_HARD_EXIT_STREAK
+        {
             runtime_trace::record_event(
                 "tool_call_duplicate_hard_exit",
                 Some(channel_name),
@@ -3949,6 +3956,13 @@ pub(crate) async fn run_tool_call_loop(
                     "consecutive_all_duplicate_iterations": consecutive_all_duplicate_iterations,
                 }),
             );
+            early_exit_reason = Some((
+                "duplicate_tool_call_loop",
+                format!(
+                    "Agent exited after {} consecutive duplicate-only tool iterations",
+                    consecutive_all_duplicate_iterations
+                ),
+            ));
             break;
         }
 
@@ -3982,6 +3996,15 @@ pub(crate) async fn run_tool_call_loop(
         }
     }
 
+    let (stop_reason, error_message) = if let Some((reason, message)) = early_exit_reason {
+        (reason, message)
+    } else {
+        (
+            "max_iterations_exhausted",
+            format!("Agent exceeded maximum tool iterations ({max_iterations})"),
+        )
+    };
+
     runtime_trace::record_event(
         "tool_loop_exhausted",
         Some(channel_name),
@@ -3989,14 +4012,14 @@ pub(crate) async fn run_tool_call_loop(
         Some(model),
         Some(&turn_id),
         Some(false),
-        Some("agent exceeded maximum tool iterations"),
+        Some(&error_message),
         serde_json::json!({
             "max_iterations": max_iterations,
             "retry_count": retry_count,
-            "stop_reason": "max_iterations_exhausted",
+            "stop_reason": stop_reason,
         }),
     );
-    anyhow::bail!("Agent exceeded maximum tool iterations ({max_iterations})")
+    anyhow::bail!(error_message)
 }
 
 /// Build the tool instruction block for the system prompt from concrete tool
