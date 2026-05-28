@@ -224,10 +224,18 @@ const NON_CLI_APPROVAL_POLL_INTERVAL_MS: u64 = 250;
 const REPEATED_FILE_WRITE_STALL_THRESHOLD: usize = 3;
 const AUTO_PLAN_RETRY_LIMIT: usize = 4;
 const WEB_SEARCH_WITHOUT_FETCH_STREAK_LIMIT: usize = 3;
-const DUPLICATE_TOOL_CALL_HARD_EXIT_STREAK: usize = 4;
+const DUPLICATE_TOOL_CALL_STREAK_PER_NUDGE: usize = 2;
+const DUPLICATE_TOOL_CALL_MAX_NUDGES: usize = 3;
 const COORDINATION_STATUS_POLL_STREAK_LIMIT: usize = 2;
 const MISSING_TOOL_CALL_RETRY_PROMPT: &str = "Internal correction: stay on the current user task. Your last reply implied follow-up action, but no valid tool call was emitted. If another tool step is still required, emit that tool call now and nothing else. For shell actions, prefer a single real command or the runtime's canonical shell tool syntax; do not wrap it in markdown, do not describe what you would run, and do not switch topics. If file creation or editing is needed, prefer the dedicated file tools. If shell-level file creation is still required, use a direct command and, for heredocs, use a quoted delimiter like << 'EOF'. If no tool is needed, provide the complete final answer now and do not defer action.";
-const DUPLICATE_TOOL_CALL_RETRY_PROMPT: &str = "Internal correction: the requested tool action was already completed earlier in this turn. Do not repeat the same tool call. Use the existing tool results and provide the final answer now.";
+const DUPLICATE_TOOL_CALL_NUDGE_PROMPTS: &[&str] = &[
+    "Internal correction: that search or action was already completed earlier in this turn — the results are already in context above. \
+     Do not repeat it. Move to the next step of your task: use the shell, write a file, or respond with your findings.",
+    "You are still repeating an action you already took. Look at the tool results already in context and use them. \
+     Take a new action now — something you have not done yet in this turn.",
+    "Final redirect: you are stuck in a loop. Use only what you already have and complete the task. \
+     Take a concrete new action (shell_exec, file_write) or provide your final answer now.",
+];
 const TOOL_UNAVAILABLE_RETRY_PROMPT_PREFIX: &str = "Internal correction: your prior reply claimed required tools were unavailable. Use only the runtime-allowed tools listed below. If tool use is needed, emit the real tool call now instead of refusing, narrating, or giving an example.";
 
 /// Detect completion claims that imply state-changing work already happened
@@ -2407,7 +2415,7 @@ pub(crate) async fn run_tool_call_loop(
     let turn_id = Uuid::new_v4().to_string();
     let mut seen_tool_signatures: HashSet<(String, String)> = HashSet::new();
     let mut missing_tool_call_retry_used = false;
-    let mut duplicate_tool_call_retry_used = false;
+    let mut duplicate_nudge_count: usize = 0;
     let mut tool_result_grounding_retry_used = false;
     let mut missing_tool_call_retry_prompt: Option<String> = None;
     let mut post_tool_execution_prompt: Option<String> = None;
@@ -3967,10 +3975,9 @@ pub(crate) async fn run_tool_call_loop(
             consecutive_all_duplicate_iterations = 0;
         }
 
-        // Hard-exit if the model has produced nothing but duplicate tool calls for several
-        // consecutive iterations after the retry prompt already fired.
-        if duplicate_tool_call_retry_used
-            && consecutive_all_duplicate_iterations >= DUPLICATE_TOOL_CALL_HARD_EXIT_STREAK
+        // After exhausting all nudges, hard-exit if still stuck on duplicates.
+        if duplicate_nudge_count >= DUPLICATE_TOOL_CALL_MAX_NUDGES
+            && consecutive_all_duplicate_iterations >= DUPLICATE_TOOL_CALL_STREAK_PER_NUDGE
         {
             runtime_trace::record_event(
                 "tool_call_duplicate_hard_exit",
@@ -3982,25 +3989,32 @@ pub(crate) async fn run_tool_call_loop(
                 Some("model stuck in duplicate tool-call loop; hard-exiting turn"),
                 serde_json::json!({
                     "iteration": iteration + 1,
+                    "duplicate_nudge_count": duplicate_nudge_count,
                     "consecutive_all_duplicate_iterations": consecutive_all_duplicate_iterations,
                 }),
             );
             early_exit_reason = Some((
                 "duplicate_tool_call_loop",
                 format!(
-                    "Agent exited after {} consecutive duplicate-only tool iterations",
-                    consecutive_all_duplicate_iterations
+                    "Agent exited after {} nudges with no progress",
+                    duplicate_nudge_count
                 ),
             ));
             break;
         }
 
-        let duplicate_only_followthrough = all_tool_calls_were_duplicates
-            && !duplicate_tool_call_retry_used
+        // Send an escalating nudge whenever the model has repeated itself enough times
+        // without making progress, up to MAX_NUDGES times before hard-exiting.
+        let should_nudge = all_tool_calls_were_duplicates
+            && duplicate_nudge_count < DUPLICATE_TOOL_CALL_MAX_NUDGES
+            && consecutive_all_duplicate_iterations >= DUPLICATE_TOOL_CALL_STREAK_PER_NUDGE
             && iteration + 1 < max_iterations;
-        if duplicate_only_followthrough {
-            duplicate_tool_call_retry_used = true;
-            missing_tool_call_retry_prompt = Some(DUPLICATE_TOOL_CALL_RETRY_PROMPT.to_string());
+        if should_nudge {
+            let prompt = DUPLICATE_TOOL_CALL_NUDGE_PROMPTS
+                [duplicate_nudge_count.min(DUPLICATE_TOOL_CALL_NUDGE_PROMPTS.len() - 1)];
+            missing_tool_call_retry_prompt = Some(prompt.to_string());
+            duplicate_nudge_count += 1;
+            consecutive_all_duplicate_iterations = 0;
             runtime_trace::record_event(
                 "tool_call_duplicate_followthrough_retry",
                 Some(channel_name),
@@ -4008,16 +4022,18 @@ pub(crate) async fn run_tool_call_loop(
                 Some(model),
                 Some(&turn_id),
                 Some(false),
-                Some("model repeated an already-completed tool call"),
+                Some("model repeated an already-completed tool call; nudging"),
                 serde_json::json!({
                     "iteration": iteration + 1,
+                    "nudge_number": duplicate_nudge_count,
                     "duplicate_tool_call_count": duplicate_tool_call_count,
                 }),
             );
             if let Some(ref tx) = on_delta {
                 let _ = tx
                     .send(format!(
-                        "{DRAFT_PROGRESS_SENTINEL}\u{21bb} Retrying: model repeated a tool call that already succeeded\n"
+                        "{DRAFT_PROGRESS_SENTINEL}\u{21bb} Redirecting: model repeated a tool call (nudge {duplicate_nudge_count}/{})\n",
+                        DUPLICATE_TOOL_CALL_MAX_NUDGES
                     ))
                     .await;
             }
@@ -6458,10 +6474,13 @@ mod tests {
             "browser open should execute once when the second call is semantically identical"
         );
         assert!(
-            history
-                .iter()
-                .any(|msg| msg.role == "user" && msg.content == DUPLICATE_TOOL_CALL_RETRY_PROMPT),
-            "loop should inject a corrective prompt after duplicate-only follow-up rounds"
+            history.iter().any(|msg| {
+                msg.role == "user"
+                    && DUPLICATE_TOOL_CALL_NUDGE_PROMPTS
+                        .iter()
+                        .any(|p| msg.content.contains(*p))
+            }),
+            "loop should inject a corrective nudge prompt after duplicate-only follow-up rounds"
         );
     }
 
