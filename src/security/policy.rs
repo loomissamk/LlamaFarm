@@ -144,21 +144,172 @@ impl Default for SecurityPolicy {
             workspace_dir: PathBuf::from("."),
             workspace_only: true,
             allowed_commands: vec![
-                "git".into(),
-                "npm".into(),
-                "cargo".into(),
-                "ls".into(),
-                "cat".into(),
-                "grep".into(),
-                "find".into(),
-                "echo".into(),
-                "pwd".into(),
-                "wc".into(),
-                "head".into(),
-                "tail".into(),
-                "date".into(),
-                "curl".into(),
+                // Wildcard — allow any command by default.
+                // Dangerous operations (rm -rf /, sudo, etc.) are still
+                // blocked by the forbidden-path and argument-level checks
+                // regardless of this list.
+                "*".into(),
+                // shells
+                "bash".into(), "sh".into(), "zsh".into(), "fish".into(), "dash".into(),
+                "powershell".into(), "pwsh".into(), "cmd".into(),
+                // python
+                "python".into(), "python3".into(), "pip".into(), "pip3".into(),
+                "pipx".into(), "uv".into(), "uvx".into(),
+                "streamlit".into(), "uvicorn".into(), "gunicorn".into(),
+                "flask".into(), "fastapi".into(),
+                "pytest".into(), "black".into(), "ruff".into(), "mypy".into(), "pylint".into(), "flake8".into(),
+                "jupyter".into(), "ipython".into(),
+                // node / js / ts
+                "node".into(), "nodejs".into(), "npm".into(), "npx".into(),
+                "pnpm".into(), "yarn".into(), "bun".into(), "bunx".into(),
+                "ts-node".into(), "tsx".into(), "tsc".into(), "deno".into(),
+                "jest".into(), "vitest".into(), "mocha".into(),
+                "eslint".into(), "prettier".into(), "webpack".into(),
+                "vite".into(), "esbuild".into(), "rollup".into(), "next".into(),
+                // rust
+                "cargo".into(), "rustc".into(), "rustfmt".into(), "clippy".into(),
+                // c / c++
+                "gcc".into(), "g++".into(), "cc".into(), "c++".into(),
+                "clang".into(), "clang++".into(), "clang-format".into(),
+                "make".into(), "cmake".into(), "ninja".into(), "meson".into(),
+                "ld".into(), "ar".into(), "objdump".into(), "nm".into(),
+                // java / jvm
+                "java".into(), "javac".into(), "jar".into(),
+                "mvn".into(), "gradle".into(), "kotlin".into(), "kotlinc".into(),
+                "scala".into(), "scalac".into(), "sbt".into(),
+                // go
+                "go".into(), "gofmt".into(), "golangci-lint".into(),
+                // ruby
+                "ruby".into(), "gem".into(), "bundle".into(), "bundler".into(),
+                "rails".into(), "rake".into(), "rspec".into(),
+                // php
+                "php".into(), "composer".into(), "artisan".into(),
+                // dotnet
+                "dotnet".into(), "csc".into(), "msbuild".into(),
+                // lua
+                "lua".into(), "luajit".into(),
+                // perl
+                "perl".into(), "cpan".into(),
+                // file ops
+                "ls".into(), "ll".into(), "la".into(),
+                "cat".into(), "less".into(), "more".into(),
+                "cp".into(), "mv".into(), "rm".into(), "mkdir".into(), "rmdir".into(),
+                "touch".into(), "ln".into(), "readlink".into(),
+                "chmod".into(), "chown".into(), "stat".into(), "file".into(),
+                "head".into(), "tail".into(), "wc".into(),
+                "find".into(), "locate".into(), "which".into(), "whereis".into(),
+                // text processing
+                "grep".into(), "egrep".into(), "fgrep".into(), "rg".into(), "ag".into(),
+                "sed".into(), "awk".into(), "cut".into(), "tr".into(), "paste".into(),
+                "sort".into(), "uniq".into(), "diff".into(), "patch".into(),
+                "jq".into(), "yq".into(), "xargs".into(), "tee".into(),
+                "echo".into(), "printf".into(), "read".into(),
+                // archive
+                "tar".into(), "zip".into(), "unzip".into(),
+                "gzip".into(), "gunzip".into(), "bzip2".into(), "xz".into(),
+                "7z".into(), "zstd".into(),
+                // system info
+                "pwd".into(), "date".into(), "env".into(), "printenv".into(),
+                "ps".into(), "top".into(), "htop".into(), "pgrep".into(), "pkill".into(), "kill".into(),
+                "df".into(), "du".into(), "free".into(), "lscpu".into(), "lsmem".into(),
+                "uname".into(), "hostname".into(), "whoami".into(), "id".into(),
+                "uptime".into(), "w".into(),
+                "lspci".into(), "lsusb".into(), "lsblk".into(),
+                "nvidia-smi".into(), "rocm-smi".into(),
+                // process control
+                "nohup".into(), "timeout".into(), "time".into(), "watch".into(), "sleep".into(),
+                "bg".into(), "fg".into(), "jobs".into(), "wait".into(),
+                // network
+                "curl".into(), "wget".into(), "rsync".into(),
+                "ssh".into(), "scp".into(), "sftp".into(),
+                "ping".into(), "nc".into(), "netcat".into(), "ncat".into(),
+                "ss".into(), "netstat".into(), "ip".into(), "ifconfig".into(),
+                "dig".into(), "nslookup".into(), "host".into(), "traceroute".into(),
+                "openssl".into(),
+                // databases
+                "sqlite3".into(), "psql".into(), "mysql".into(), "mongosh".into(),
+                "redis-cli".into(), "clickhouse-client".into(),
+                // containers / infra
+                "docker".into(), "docker-compose".into(), "kubectl".into(),
+                "helm".into(), "terraform".into(), "ansible".into(),
+                // vcs
+                "git".into(), "gh".into(), "hg".into(), "svn".into(),
+                // misc dev
+                "make".into(), "just".into(), "task".into(),
+                "openssl".into(), "base64".into(), "xxd".into(),
+                "gdb".into(), "lldb".into(), "strace".into(), "ltrace".into(),
+                "valgrind".into(), "perf".into(),
+                "ffmpeg".into(), "convert".into(), "identify".into(),
+                // ollama
                 "ollama".into(),
+                // data science / ml
+                "jupyter".into(), "ipython".into(), "nbconvert".into(),
+                "conda".into(), "mamba".into(), "micromamba".into(),
+                "poetry".into(), "pipenv".into(), "pdm".into(), "hatch".into(),
+                "virtualenv".into(),
+                "r".into(), "Rscript".into(), "radian".into(),
+                "julia".into(),
+                // more modern languages
+                "zig".into(), "zls".into(),
+                "nim".into(), "nimble".into(),
+                "crystal".into(), "shards".into(),
+                "swift".into(), "swiftc".into(),
+                "dart".into(), "flutter".into(),
+                "elixir".into(), "iex".into(), "mix".into(),
+                "erl".into(), "erlc".into(), "rebar3".into(),
+                "ghc".into(), "ghci".into(), "cabal".into(), "stack".into(), "runhaskell".into(),
+                "ocaml".into(), "dune".into(), "opam".into(),
+                "racket".into(), "guile".into(), "sbcl".into(),
+                "clojure".into(), "clj".into(), "lein".into(),
+                "groovy".into(),
+                "mono".into(), "mcs".into(),
+                "tcl".into(), "tclsh".into(),
+                // version managers / toolchains
+                "rustup".into(), "pyenv".into(), "nvm".into(), "mise".into(), "asdf".into(),
+                "rbenv".into(), "rvm".into(), "sdkman".into(), "gvm".into(),
+                "direnv".into(),
+                // package managers (system)
+                "apt".into(), "apt-get".into(), "dpkg".into(),
+                "dnf".into(), "yum".into(), "rpm".into(),
+                "pacman".into(), "yay".into(), "paru".into(),
+                "brew".into(), "nix".into(), "nix-env".into(), "nix-shell".into(),
+                // build systems
+                "bazel".into(), "buck".into(), "pants".into(),
+                "nx".into(), "turbo".into(), "just".into(), "task".into(),
+                "ant".into(), "mvn".into(),
+                // better shell utils
+                "tree".into(), "fd".into(), "fzf".into(),
+                "bat".into(), "exa".into(), "eza".into(), "lsd".into(),
+                "rg".into(), "ag".into(), "ripgrep".into(),
+                "delta".into(), "difftastic".into(),
+                "sd".into(), "choose".into(), "tokei".into(),
+                "hyperfine".into(), "dust".into(), "duf".into(),
+                "procs".into(), "bottom".into(), "btm".into(), "bpytop".into(),
+                "lsof".into(), "fuser".into(),
+                "screen".into(), "tmux".into(),
+                "vim".into(), "vi".into(), "nano".into(), "emacs".into(), "nvim".into(),
+                // shell linting / formatting
+                "shellcheck".into(), "shfmt".into(),
+                "hadolint".into(), "yamllint".into(),
+                // infra / cloud
+                "vault".into(), "consul".into(), "nomad".into(), "packer".into(),
+                "vagrant".into(), "minikube".into(), "kind".into(), "k3d".into(),
+                "k9s".into(), "kubectx".into(), "kubens".into(), "stern".into(),
+                "aws".into(), "az".into(), "gcloud".into(), "doctl".into(),
+                "heroku".into(), "fly".into(), "railway".into(),
+                // more db tools
+                "mongodump".into(), "mongorestore".into(), "mongoexport".into(),
+                "pg_dump".into(), "pg_restore".into(), "psql".into(),
+                "mysqldump".into(), "mysqladmin".into(),
+                // misc useful
+                "jless".into(), "fx".into(), "htmlq".into(),
+                "http".into(), "xh".into(), "httpie".into(),
+                "mkcert".into(), "cfssl".into(),
+                "gpg".into(), "age".into(), "sops".into(),
+                "entr".into(), "inotifywait".into(),
+                "parallel".into(), "pv".into(), "mbuffer".into(),
+                "iperf".into(), "iperf3".into(), "nmap".into(),
+                "socat".into(), "websocat".into(),
             ],
             forbidden_paths: vec![
                 // System directories (blocked even when workspace_only=false)
