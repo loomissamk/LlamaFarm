@@ -135,8 +135,8 @@ impl Tool for ArxivSearchTool {
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Number of papers to return (1–20, default 8)",
-                    "default": 8
+                    "description": "Number of papers to return (1–100, default 12)",
+                    "default": 12
                 },
                 "category": {
                     "type": "string",
@@ -168,8 +168,8 @@ impl Tool for ArxivSearchTool {
             .get("limit")
             .and_then(|v| v.as_u64())
             .map(|v| v as usize)
-            .unwrap_or(8)
-            .clamp(1, 20);
+            .unwrap_or(12)
+            .clamp(1, 100);
 
         let category = args.get("category").and_then(|v| v.as_str());
 
@@ -217,8 +217,8 @@ impl Tool for ArxivSearchTool {
             let categories = payload["categories"].as_str().unwrap_or("");
             let score = point["score"].as_f64().unwrap_or(0.0);
 
-            let abstract_preview = if abstract_.len() > 450 {
-                format!("{}…", &abstract_[..450])
+            let abstract_preview = if abstract_.len() > 700 {
+                format!("{}…", abstract_.get(..700).unwrap_or(abstract_))
             } else {
                 abstract_.to_string()
             };
