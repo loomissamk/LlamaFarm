@@ -55,6 +55,19 @@ services:
       # KV cache quantization: halves KV cache VRAM usage, allowing ~2x larger
       # context windows in the same VRAM budget (turboquant-style compression).
       - OLLAMA_KV_CACHE_TYPE=${OLLAMA_KV_CACHE_TYPE:-q8_0}
+      # Context window: 32K default — large enough for agentic system prompts.
+      # Override per-machine in .env if needed.
+      - OLLAMA_NUM_CTX=${OLLAMA_NUM_CTX:-32768}
+      - OLLAMA_NUM_PARALLEL=${OLLAMA_NUM_PARALLEL:-2}
+      - OLLAMA_MAX_LOADED_MODELS=${OLLAMA_MAX_LOADED_MODELS:-2}
+      - OLLAMA_FLASH_ATTENTION=${OLLAMA_FLASH_ATTENTION:-1}
+      - OLLAMA_GPU_OVERHEAD=${OLLAMA_GPU_OVERHEAD:-536870912}
+      # VRAM cap: leave unset to let Ollama auto-detect. Override in .env:
+      #   OLLAMA_MAX_VRAM=<bytes>  (e.g. 7516192768 for a 7 GB laptop GPU)
+      - OLLAMA_MAX_VRAM=${OLLAMA_MAX_VRAM:-}
+      # Reasoning/thinking mode: set false to send think=false to Ollama,
+      # preventing Qwen3 models from consuming all context with thinking tokens.
+      - LLAMAFARM_REASONING_ENABLED=${LLAMAFARM_REASONING_ENABLED:-false}
 
     volumes:
       - llamafarm-bundle-data:/llamafarm-data
