@@ -212,6 +212,22 @@ RUN chmod 755 /usr/local/bin/bundle-entrypoint.sh /usr/bin/ollama && \
       /usr/share/llamafarm/config.template.toml /usr/share/llamafarm/config.preset.safe.toml && \
     rm -f /llamafarm-data/.llamafarm/config.toml
 
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --break-system-packages \
+    pymongo qdrant-client requests \
+    numpy pandas scipy scikit-learn \
+    httpx aiohttp \
+    openai \
+    tqdm rich \
+    python-dotenv pyyaml \
+    beautifulsoup4 lxml \
+    matplotlib
+
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --break-system-packages \
+    torch torchvision torchaudio \
+    --index-url https://download.pytorch.org/whl/cu128
+
 ENV LLAMAFARM_WORKSPACE=/llamafarm-data/workspace
 ENV HOME=/llamafarm-data
 ENV SHELL=/bin/bash
