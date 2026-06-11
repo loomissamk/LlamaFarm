@@ -223,11 +223,6 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     beautifulsoup4 lxml \
     matplotlib
 
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --break-system-packages \
-    torch torchvision torchaudio \
-    --index-url https://download.pytorch.org/whl/cu128
-
 ENV LLAMAFARM_WORKSPACE=/llamafarm-data/workspace
 ENV HOME=/llamafarm-data
 ENV SHELL=/bin/bash
