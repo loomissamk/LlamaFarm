@@ -211,10 +211,25 @@ impl Tool for ArxivSearchTool {
 
         for (i, point) in results.iter().enumerate() {
             let payload = &point["payload"];
-            let arxiv_id = payload["arxiv_id"].as_str().unwrap_or("unknown");
+            let arxiv_id_owned = if let Some(s) = payload["arxiv_id"].as_str() {
+                s.to_string()
+            } else if let Some(n) = payload["arxiv_id"].as_f64() {
+                format!("{n:.5}")
+            } else {
+                "unknown".to_string()
+            };
+            let arxiv_id = arxiv_id_owned.as_str();
             let title = payload["title"].as_str().unwrap_or("(no title)");
             let abstract_ = payload["abstract"].as_str().unwrap_or("(no abstract)");
-            let categories = payload["categories"].as_str().unwrap_or("");
+            let categories = if let Some(arr) = payload["categories"].as_array() {
+                arr.iter()
+                    .filter_map(|v| v.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .replace(['[', ']', '\'', '"'], "")
+            } else {
+                payload["categories"].as_str().unwrap_or("").to_string()
+            };
             let score = point["score"].as_f64().unwrap_or(0.0);
 
             let abstract_preview = if abstract_.len() > 700 {
