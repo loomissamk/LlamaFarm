@@ -9,7 +9,7 @@ Usage:
 
 Checkpointed per-worker — safe to kill and resume.
 """
-import sys, time, json, argparse, os, math, multiprocessing
+import sys, time, json, argparse, os, math, multiprocessing, hashlib, struct
 from pathlib import Path
 
 try:
@@ -43,10 +43,14 @@ def embed_batch(texts: list[str], ollama_url: str) -> list[list[float]]:
     return resp.json()["embeddings"]
 
 
+def stable_id(aid: str) -> int:
+    return struct.unpack('>Q', hashlib.sha256(aid.encode()).digest()[:8])[0]
+
+
 def doc_to_point(vec, d):
     aid = d.get("id") or d.get("arxiv_id") or str(d["_id"])
     return PointStruct(
-        id=abs(hash(aid)) % (2**63),
+        id=stable_id(aid),
         vector=vec,
         payload={
             "arxiv_id":   aid,

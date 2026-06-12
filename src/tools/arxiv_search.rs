@@ -71,6 +71,7 @@ impl ArxivSearchTool {
         vector: Vec<f32>,
         limit: usize,
         category: Option<&str>,
+        min_score: f64,
     ) -> anyhow::Result<Vec<serde_json::Value>> {
         let url = format!(
             "{}/collections/{}/points/search",
@@ -81,6 +82,7 @@ impl ArxivSearchTool {
             "vector": vector,
             "limit": limit,
             "with_payload": true,
+            "score_threshold": min_score,
         });
 
         // Qdrant full-text filter on the categories payload field
@@ -138,6 +140,11 @@ impl Tool for ArxivSearchTool {
                     "description": "Number of papers to return (1–100, default 12)",
                     "default": 12
                 },
+                "min_score": {
+                    "type": "number",
+                    "description": "Minimum cosine similarity score (0.0–1.0, default 0.70). Lower values return more but noisier results.",
+                    "default": 0.70
+                },
                 "category": {
                     "type": "string",
                     "description": "Optional arXiv category filter, e.g. 'cs.AI', 'math.NT', 'quant-ph'"
@@ -173,6 +180,12 @@ impl Tool for ArxivSearchTool {
 
         let category = args.get("category").and_then(|v| v.as_str());
 
+        let min_score = args
+            .get("min_score")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.70)
+            .clamp(0.0, 1.0);
+
         let vector = match self.embed_query(query).await {
             Ok(v) => v,
             Err(e) => {
@@ -184,7 +197,7 @@ impl Tool for ArxivSearchTool {
             }
         };
 
-        let results = match self.search_qdrant(vector, limit, category).await {
+        let results = match self.search_qdrant(vector, limit, category, min_score).await {
             Ok(r) => r,
             Err(e) => {
                 return Ok(ToolResult {

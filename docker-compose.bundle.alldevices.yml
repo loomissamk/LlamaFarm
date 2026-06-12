@@ -34,7 +34,7 @@ services:
       # KV cache at q8 — halves VRAM for KV, enables larger contexts
       - OLLAMA_KV_CACHE_TYPE=q8_0
       # 32K context window — critical: system prompt + tools consumes ~4K alone
-      - OLLAMA_NUM_CTX=32768
+      - OLLAMA_NUM_CTX=${OLLAMA_NUM_CTX:-131072}
       # Allow 2 models loaded simultaneously (GPU + keep 1 warm)
       - OLLAMA_MAX_LOADED_MODELS=2
       # 2 parallel inference streams
