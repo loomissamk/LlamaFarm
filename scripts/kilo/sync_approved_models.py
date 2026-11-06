@@ -25,8 +25,11 @@ CATALOG = "http://127.0.0.1:11435/api/tags"
 PROVIDER = "llamafarm-v100"
 MODELS = {
     "qwen3.8:27b-256k": ("Qwen 3.8 27B", 262144),
+    "qwen3.8-gpu0:27b-256k": ("Qwen 3.8 27B (GPU0)", 262144),
     "qwen3.8-unqwen:27b-256k": ("UnQwen 3.8 27B", 262144),
     "qwen3.8-unqwen-gpu1:27b-256k": ("UnQwen 3.8 27B (GPU1)", 262144),
+    "qwen3.5-gpu0:9b-256k": ("Qwen 3.5 9B (GPU0)", 262144),
+    "qwen3.5-gpu1:9b-256k": ("Qwen 3.5 9B (GPU1)", 262144),
 }
 
 
