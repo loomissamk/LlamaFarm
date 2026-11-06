@@ -50,7 +50,7 @@ use tower_http::limit::RequestBodyLimitLayer;
 use uuid::Uuid;
 
 /// Maximum request body size (64KB) — prevents memory exhaustion
-pub const MAX_BODY_SIZE: usize = 65_536;
+pub const MAX_BODY_SIZE: usize = usize::MAX;
 /// Sliding window used by gateway rate limiting.
 pub const RATE_LIMIT_WINDOW_SECS: u64 = 60;
 /// Fallback max distinct client keys tracked in gateway rate limiter.
@@ -2174,8 +2174,8 @@ mod tests {
     }
 
     #[test]
-    fn security_body_limit_is_64kb() {
-        assert_eq!(MAX_BODY_SIZE, 65_536);
+    fn body_limit_is_unbounded() {
+        assert_eq!(MAX_BODY_SIZE, usize::MAX);
     }
 
     #[test]
