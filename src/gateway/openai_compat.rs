@@ -18,10 +18,11 @@ use std::net::SocketAddr;
 use std::time::Instant;
 use uuid::Uuid;
 
-/// No body size cap on chat completions requests, by explicit operator choice:
-/// this node runs long-context (262144-token) models and the request body
-/// should never be the thing that truncates a conversation.
-pub const CHAT_COMPLETIONS_MAX_BODY_SIZE: usize = usize::MAX;
+/// Body size cap for chat completions requests (8MB), sized for this node's
+/// 262144-token context models: at ~3-6 bytes/token for real conversation
+/// content (code, tool output, escaped JSON), the full window alone can run
+/// past 1.5MB, so this leaves real headroom without being unbounded.
+pub const CHAT_COMPLETIONS_MAX_BODY_SIZE: usize = 8_388_608;
 
 // ══════════════════════════════════════════════════════════════════════════════
 // REQUEST / RESPONSE TYPES
@@ -739,7 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn body_size_limit_is_unbounded() {
-        assert_eq!(CHAT_COMPLETIONS_MAX_BODY_SIZE, usize::MAX);
+    fn body_size_limit_is_8mb() {
+        assert_eq!(CHAT_COMPLETIONS_MAX_BODY_SIZE, 8_388_608);
     }
 }
