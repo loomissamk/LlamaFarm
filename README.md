@@ -64,6 +64,7 @@ For research-style prompts, the loop can chain:
 
 ## Useful Ops
 
+
 ```bash
 docker logs -f LlamaFarm
 docker exec LlamaFarm ollama list

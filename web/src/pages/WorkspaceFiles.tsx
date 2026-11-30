@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import type { WorkspaceBrowserEntry, WorkspaceBrowserResponse } from '@/types/api';
 import {
@@ -56,6 +57,9 @@ export default function WorkspaceFiles() {
   const [deletingPath, setDeletingPath] = useState<string | null>(null);
   const [browserError, setBrowserError] = useState<string | null>(null);
   const [browserSuccess, setBrowserSuccess] = useState<string | null>(null);
+  const [confirmDeleteEntry, setConfirmDeleteEntry] = useState<WorkspaceBrowserEntry | null>(null);
+  const [showNewFolderModal, setShowNewFolderModal] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
 
   const loadBrowser = async (path = '', showLoading = true) => {
     if (showLoading) {
@@ -81,10 +85,10 @@ export default function WorkspaceFiles() {
 
   useEffect(() => {
     if (!browserSuccess) return;
-    const timer = window.setTimeout(() => {
+    const timer = globalThis.setTimeout(() => {
       setBrowserSuccess(null);
     }, 3000);
-    return () => window.clearTimeout(timer);
+    return () => globalThis.clearTimeout(timer);
   }, [browserSuccess]);
 
   const handleDownload = async (path: string) => {
@@ -121,21 +125,17 @@ export default function WorkspaceFiles() {
       setBrowserError(err instanceof Error ? err.message : 'Failed to upload workspace files');
     } finally {
       setUploading(false);
-      if (uploadInputRef.current) {
-        uploadInputRef.current.value = '';
-      }
+      if (uploadInputRef.current) uploadInputRef.current.value = '';
     }
   };
 
-  const handleDelete = async (entry: WorkspaceBrowserEntry) => {
-    const isDirectory = entry.kind === 'directory';
-    const confirmed = window.confirm(
-      `Delete ${isDirectory ? 'folder' : 'file'} "${entry.path}"${isDirectory ? ' and all of its contents' : ''}?`,
-    );
-    if (!confirmed || !browser) {
-      return;
-    }
+  const handleDelete = (entry: WorkspaceBrowserEntry) => {
+    setConfirmDeleteEntry(entry);
+  };
 
+  const doDelete = async (entry: WorkspaceBrowserEntry) => {
+    if (!browser) return;
+    setConfirmDeleteEntry(null);
     setDeletingPath(entry.path);
     setBrowserError(null);
     setBrowserSuccess(null);
@@ -150,20 +150,17 @@ export default function WorkspaceFiles() {
     }
   };
 
-  const handleCreateFolder = async () => {
-    if (!browser) {
-      return;
-    }
+  const handleCreateFolder = () => {
+    setNewFolderName('');
+    setShowNewFolderModal(true);
+  };
 
-    const requested = window.prompt(
-      'Folder name or relative path inside the current folder',
-      '',
-    );
-    const trimmed = requested?.trim();
-    if (!trimmed) {
-      return;
-    }
-
+  const doCreateFolder = async () => {
+    if (!browser) return;
+    const trimmed = newFolderName.trim();
+    if (!trimmed) return;
+    setShowNewFolderModal(false);
+    setNewFolderName('');
     const targetPath = joinWorkspacePath(browser.current_path, trimmed);
     setCreatingFolder(true);
     setBrowserError(null);
@@ -180,7 +177,7 @@ export default function WorkspaceFiles() {
   };
 
   const breadcrumbs = useMemo(() => {
-    if (!browser || !browser.current_path) {
+    if (!browser?.current_path) {
       return [{ label: '.', path: '' }];
     }
 
@@ -204,6 +201,84 @@ export default function WorkspaceFiles() {
 
   return (
     <div className="space-y-6 p-6">
+      {/* Delete confirm modal */}
+      {confirmDeleteEntry && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div className="mx-4 w-full max-w-md rounded-xl border border-gray-700 bg-gray-900 p-6">
+            <div className="mb-2 flex items-center justify-between">
+              <h3 className="text-base font-semibold text-white">
+                Delete {confirmDeleteEntry.kind === 'directory' ? 'Folder' : 'File'}
+              </h3>
+              <button
+                onClick={() => setConfirmDeleteEntry(null)}
+                className="text-gray-400 transition-colors hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <p className="mb-6 text-sm text-gray-400">
+              Delete <span className="font-mono text-white">{confirmDeleteEntry.path}</span>
+              {confirmDeleteEntry.kind === 'directory' ? ' and all of its contents' : ''}? This cannot be undone.
+            </p>
+            <div className="flex justify-end gap-3">
+              <button
+                onClick={() => setConfirmDeleteEntry(null)}
+                className="rounded-lg border border-gray-700 px-4 py-2 text-sm font-medium text-gray-300 transition-colors hover:bg-gray-800 hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => void doDelete(confirmDeleteEntry)}
+                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* New folder modal */}
+      {showNewFolderModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div className="mx-4 w-full max-w-md rounded-xl border border-gray-700 bg-gray-900 p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-base font-semibold text-white">New Folder</h3>
+              <button
+                onClick={() => setShowNewFolderModal(false)}
+                className="text-gray-400 transition-colors hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <input
+              type="text"
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') void doCreateFolder(); if (e.key === 'Escape') setShowNewFolderModal(false); }}
+              placeholder="Folder name or relative path"
+              autoFocus
+              className="w-full rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+            <div className="mt-4 flex justify-end gap-3">
+              <button
+                onClick={() => setShowNewFolderModal(false)}
+                className="rounded-lg border border-gray-700 px-4 py-2 text-sm font-medium text-gray-300 transition-colors hover:bg-gray-800 hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => void doCreateFolder()}
+                disabled={!newFolderName.trim()}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:opacity-50"
+              >
+                Create
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="flex items-start justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
@@ -407,7 +482,7 @@ export default function WorkspaceFiles() {
                 );
               })}
 
-              {browser && browser.entries.length === 0 && (
+              {browser?.entries.length === 0 && (
                 <tr>
                   <td colSpan={5} className="px-4 py-10 text-center text-sm text-gray-500">
                     This folder is empty.

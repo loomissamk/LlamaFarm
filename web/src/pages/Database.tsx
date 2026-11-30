@@ -459,8 +459,25 @@ export default function DatabasePage() {
     if (!activeConn) return;
     setSchema(null); setSchemaError(null); setLoadingSchema(true);
     setResult(null); setQueryError(null); setActiveTable(null); setQuery('');
-    getDbSchema(activeConn)
-      .then(setSchema)
+    const connName = activeConn;
+    getDbSchema(connName)
+      .then((s) => {
+        setSchema(s);
+        // Auto-browse first table on connect (Compass-style)
+        if (s.tables.length > 0) {
+          const conn = connections.find((c) => c.name === connName);
+          if (!conn) return;
+          const table = s.tables[0];
+          if (!table) return;
+          setActiveTable(table.name);
+          const q = conn.driver === 'mongodb'
+            ? JSON.stringify({ collection: table.name, filter: {} }, null, 2)
+            : `SELECT *\nFROM ${table.name};`;
+          setQuery(q);
+          setPageOffset(0);
+          runQuery(q, connName, 0, pageSize);
+        }
+      })
       .catch((e) => setSchemaError(String(e)))
       .finally(() => setLoadingSchema(false));
   }, [activeConn]);
@@ -674,16 +691,24 @@ export default function DatabasePage() {
             <>
               {/* Pagination toolbar */}
               <div className="flex items-center gap-2 px-3 py-1.5 border-b border-gray-800 bg-gray-950 flex-shrink-0 text-xs text-gray-400">
-                <span className="tabular-nums text-gray-300 font-medium">
-                  {pageOffset + 1}–{pageOffset + result.row_count}
+                {result.row_count === 0 ? (
+                  <span className="text-gray-500">No rows</span>
+                ) : (
+                  <span className="tabular-nums text-gray-300 font-medium">
+                    Rows {pageOffset + 1}–{pageOffset + result.row_count}
+                    {result.row_count < pageSize && ` of ${pageOffset + result.row_count}`}
+                  </span>
+                )}
+                {result.truncated && <span className="text-yellow-500">· truncated</span>}
+                <span className="text-gray-600">
+                  Page {Math.floor(pageOffset / pageSize) + 1}
+                  {result.row_count < pageSize ? ` of ${Math.floor(pageOffset / pageSize) + 1}` : '+'}
                 </span>
-                {result.truncated && <span className="text-yellow-500">· limit reached</span>}
-                {result.row_count === 0 && <span className="text-gray-500">no rows</span>}
                 <div className="ml-auto flex items-center gap-1">
                   <button
                     onClick={() => handlePage(Math.max(0, pageOffset - pageSize))}
                     disabled={running || pageOffset === 0}
-                    className="p-0.5 hover:text-white disabled:opacity-25 rounded flex items-center gap-0.5"
+                    className="px-2 py-0.5 hover:text-white disabled:opacity-25 rounded flex items-center gap-0.5 hover:bg-gray-800"
                     title="Previous page"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" /> Prev
@@ -691,7 +716,7 @@ export default function DatabasePage() {
                   <button
                     onClick={() => handlePage(pageOffset + pageSize)}
                     disabled={running || result.row_count < pageSize}
-                    className="p-0.5 hover:text-white disabled:opacity-25 rounded flex items-center gap-0.5"
+                    className="px-2 py-0.5 hover:text-white disabled:opacity-25 rounded flex items-center gap-0.5 hover:bg-gray-800"
                     title="Next page"
                   >
                     Next <ChevronRightIcon className="h-3.5 w-3.5" />

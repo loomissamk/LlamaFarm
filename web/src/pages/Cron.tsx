@@ -449,7 +449,6 @@ export default function Cron() {
 
       {jobs.length === 0 ? (
         <div className="rounded-xl border border-gray-800 bg-gray-900 p-8 text-center">
-          <Clock className="h-5 w-5 text-blue-400" />
           <Clock className="mx-auto mb-3 h-10 w-10 text-gray-600" />
           <p className="text-gray-400">No scheduled tasks configured.</p>
         </div>

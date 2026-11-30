@@ -99,17 +99,7 @@ impl PromptSection for IdentitySection {
                 "The following workspace files define your identity, behavior, and context.\n\n",
             );
         }
-        for file in [
-            "AGENT.md",
-            "AGENTS.md",
-            "SOUL.md",
-            "TOOLS.md",
-            "IDENTITY.md",
-            "USER.md",
-            "HEARTBEAT.md",
-            "BOOTSTRAP.md",
-            "MEMORY.md",
-        ] {
+        for file in ["SOUL.md"] {
             inject_workspace_file(&mut prompt, ctx.workspace_dir, file);
         }
 
@@ -298,8 +288,8 @@ mod tests {
             std::env::temp_dir().join(format!("llamafarm_prompt_test_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&workspace).unwrap();
         std::fs::write(
-            workspace.join("AGENTS.md"),
-            "Always respond with: AGENTS_MD_LOADED",
+            workspace.join("SOUL.md"),
+            "Always respond with: SOUL_MD_LOADED",
         )
         .unwrap();
 
@@ -328,8 +318,8 @@ mod tests {
             "AIEOS identity should be present in prompt"
         );
         assert!(
-            output.contains("AGENTS_MD_LOADED"),
-            "AGENTS.md content should be present even when AIEOS is configured"
+            output.contains("SOUL_MD_LOADED"),
+            "SOUL.md content should be present even when AIEOS is configured"
         );
 
         let _ = std::fs::remove_dir_all(workspace);

@@ -1,0 +1,21 @@
+[v100-fan-control]
+
+# --- GPU identification ---
+# Stable UUID from nvidia-smi --query-gpu=uuid --format=csv,noheader
+# Run discover-fan-channel.sh to get this value.
+gpu_uuid = PLACEHOLDER
+
+# --- Fan channel mapping ---
+# Linux pwm channel that controls physical SYS_FAN4 (the V100 blower).
+# DO NOT GUESS — run discover-fan-channel.sh to determine the correct value.
+# Examples: pwm4, pwm6 — the number is NOT guaranteed to match SYS_FAN4 silkscreen.
+pwm_channel = PLACEHOLDER
+
+# Corresponding fan RPM channel for monitoring/logging only (not for control).
+# Set to the fanN_input channel that matches your pwm_channel.
+# Leave empty to disable RPM logging.
+fan_channel = PLACEHOLDER
+
+# --- Logging ---
+# Log level: DEBUG, INFO, WARNING, ERROR
+log_level = INFO

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, Cpu, Database, Radio, Server } from 'lucide-react';
+import { Activity, Cpu, Database, Radio, RefreshCw, Server } from 'lucide-react';
 import type { StatusResponse } from '@/types/api';
 import { getStatus } from '@/lib/api';
 
@@ -43,11 +43,19 @@ function healthBorder(status: string): string {
 export default function Dashboard() {
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const fetchStatus = () => {
+    setRefreshing(true);
+    getStatus()
+      .then((s) => { setStatus(s); setError(null); })
+      .catch((err) => setError(err.message))
+      .finally(() => setRefreshing(false));
+  };
 
   useEffect(() => {
-    getStatus()
-      .then(setStatus)
-      .catch((err) => setError(err.message));
+    fetchStatus();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (error) {
@@ -73,6 +81,17 @@ export default function Dashboard() {
 
   return (
     <div className="p-6 space-y-6">
+      <div className="flex items-center justify-between">
+        <h2 className="text-base font-semibold text-white">Dashboard</h2>
+        <button
+          onClick={fetchStatus}
+          disabled={refreshing}
+          className="flex items-center gap-1.5 rounded-lg border border-gray-700 px-3 py-2 text-sm text-gray-300 transition-colors hover:bg-gray-800 hover:text-white disabled:opacity-50"
+        >
+          <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+          Refresh
+        </button>
+      </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-gray-900 rounded-xl p-5 border border-gray-800">
           <div className="flex items-center gap-3 mb-3">
@@ -119,7 +138,7 @@ export default function Dashboard() {
           <p className="text-lg font-semibold text-white">
             {formatUptime(status.uptime_seconds)}
           </p>
-          <p className="text-sm text-gray-400">English</p>
+          <p className="text-sm text-gray-400">Since last restart</p>
         </div>
       </div>
 

@@ -2,6 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bot,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
   History,
   Network,
   PanelLeftClose,
@@ -97,8 +101,28 @@ const EMPTY_DONE_FALLBACK =
 const CHAT_SESSIONS_STORAGE_KEY = 'llamafarm.agent_chat.sessions.v2';
 const ACTIVE_CHAT_STORAGE_KEY = 'llamafarm.agent_chat.active_session.v2';
 const CHAT_SIDEBAR_COLLAPSED_STORAGE_KEY = 'llamafarm.agent_chat.sidebar_collapsed.v1';
+const CHAT_FEDERATION_COLLAPSED_STORAGE_KEY = 'llamafarm.agent_chat.federation_collapsed.v1';
+const CHAT_CONTROLS_COLLAPSED_STORAGE_KEY = 'llamafarm.agent_chat.controls_collapsed.v1';
 const MAX_PERSISTED_MESSAGES = 500;
 const MAX_PERSISTED_SESSIONS = 40;
+
+function CopyButton({ text }: Readonly<{ text: string }>) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      onClick={() => {
+        navigator.clipboard.writeText(text).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        });
+      }}
+      className="absolute right-2 top-2 opacity-0 group-hover/msg:opacity-100 transition-opacity p-1 rounded text-gray-500 hover:text-gray-300 hover:bg-gray-700"
+      title="Copy"
+    >
+      {copied ? <Check className="h-3.5 w-3.5 text-green-400" /> : <Copy className="h-3.5 w-3.5" />}
+    </button>
+  );
+}
 
 function makeMessageId(): string {
   const uuid = globalThis.crypto?.randomUUID?.();
@@ -212,7 +236,7 @@ function normalizeSession(session: ChatSession): ChatSession {
 }
 
 function loadPersistedSessions(): ChatSession[] {
-  if (typeof window === 'undefined') {
+  if (typeof globalThis.window === 'undefined') {
     return [];
   }
 
@@ -321,7 +345,7 @@ function loadPersistedSessions(): ChatSession[] {
 }
 
 function persistSessions(sessions: ChatSession[]): void {
-  if (typeof window === 'undefined') {
+  if (typeof globalThis.window === 'undefined') {
     return;
   }
 
@@ -354,7 +378,7 @@ function persistSessions(sessions: ChatSession[]): void {
 }
 
 function loadActiveSessionId(sessions: ChatSession[]): string {
-  if (typeof window === 'undefined') {
+  if (typeof globalThis.window === 'undefined') {
     return sessions[0]?.id ?? createChatSession(false).id;
   }
 
@@ -367,7 +391,7 @@ function loadActiveSessionId(sessions: ChatSession[]): string {
 }
 
 function persistActiveSessionId(session: ChatSession | undefined): void {
-  if (typeof window === 'undefined') {
+  if (typeof globalThis.window === 'undefined') {
     return;
   }
 
@@ -391,12 +415,36 @@ function loadInitialChatState(): InitialChatState {
 }
 
 function loadSidebarCollapsed(): boolean {
-  if (typeof window === 'undefined') {
+  if (typeof globalThis.window === 'undefined') {
     return false;
   }
 
   try {
     return localStorage.getItem(CHAT_SIDEBAR_COLLAPSED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function loadFederationBarCollapsed(): boolean {
+  if (typeof globalThis.window === 'undefined') {
+    return false;
+  }
+
+  try {
+    return localStorage.getItem(CHAT_FEDERATION_COLLAPSED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function loadChatControlsCollapsed(): boolean {
+  if (typeof globalThis.window === 'undefined') {
+    return false;
+  }
+
+  try {
+    return localStorage.getItem(CHAT_CONTROLS_COLLAPSED_STORAGE_KEY) === '1';
   } catch {
     return false;
   }
@@ -492,15 +540,15 @@ function canUseFederationPeer(peer: FederationPeerSummary): boolean {
 
 export default function AgentChat() {
   const initialStateRef = useRef<InitialChatState | null>(null);
-  if (initialStateRef.current === null) {
-    initialStateRef.current = loadInitialChatState();
-  }
+  initialStateRef.current ??= loadInitialChatState();
 
   const [sessions, setSessions] = useState<ChatSession[]>(initialStateRef.current.sessions);
   const [activeSessionId, setActiveSessionId] = useState(initialStateRef.current.activeSessionId);
   const [input, setInput] = useState('');
   const [typingSessionIds, setTypingSessionIds] = useState<string[]>([]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => loadSidebarCollapsed());
+  const [federationBarCollapsed, setFederationBarCollapsed] = useState(() => loadFederationBarCollapsed());
+  const [chatControlsCollapsed, setChatControlsCollapsed] = useState(() => loadChatControlsCollapsed());
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tps, setTps] = useState(0);
@@ -515,7 +563,7 @@ export default function AgentChat() {
 
   const wsRef = useRef<WebSocketClient | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const pendingContentRef = useRef<Record<string, string>>({});
   const pendingToolCallsRef = useRef<Record<string, PendingToolCallSeed[]>>({});
   const responseStartRef = useRef<number | null>(null);
@@ -562,13 +610,13 @@ export default function AgentChat() {
     };
 
     void refreshFederation();
-    const interval = window.setInterval(() => {
+    const interval = globalThis.setInterval(() => {
       void refreshFederation();
     }, 5000);
 
     return () => {
       cancelled = true;
-      window.clearInterval(interval);
+      globalThis.clearInterval(interval);
     };
   }, []);
 
@@ -963,6 +1011,28 @@ export default function AgentChat() {
   }, [sidebarCollapsed]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(
+        CHAT_FEDERATION_COLLAPSED_STORAGE_KEY,
+        federationBarCollapsed ? '1' : '0',
+      );
+    } catch {
+      // localStorage may be unavailable in some browser modes; fail silently.
+    }
+  }, [federationBarCollapsed]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        CHAT_CONTROLS_COLLAPSED_STORAGE_KEY,
+        chatControlsCollapsed ? '1' : '0',
+      );
+    } catch {
+      // localStorage may be unavailable in some browser modes; fail silently.
+    }
+  }, [chatControlsCollapsed]);
+
+  useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [activeMessages, activeSessionTyping]);
 
@@ -1053,7 +1123,10 @@ export default function AgentChat() {
     }
 
     setInput('');
-    inputRef.current?.focus();
+    if (inputRef.current) {
+      inputRef.current.style.height = 'auto';
+      inputRef.current.focus();
+    }
   };
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
@@ -1083,28 +1156,43 @@ export default function AgentChat() {
         }`}
       >
         <div className="border-b border-gray-800 p-4">
-          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+          <div className="flex items-center gap-2">
             <History className="h-4 w-4 text-blue-400" />
-            Chats
-          </div>
-          <div className="mt-3 grid grid-cols-2 gap-2">
+            <span className="flex-1 text-sm font-semibold text-white">Chats</span>
             <button
-              onClick={() => createAndSelectSession(false)}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+              onClick={() => setChatControlsCollapsed((prev) => !prev)}
+              className="rounded p-0.5 text-gray-500 transition-colors hover:bg-gray-800 hover:text-gray-300"
+              title={chatControlsCollapsed ? 'Show new chat controls' : 'Hide new chat controls'}
             >
-              <Plus className="h-4 w-4" />
-              New chat
-            </button>
-            <button
-              onClick={() => createAndSelectSession(true)}
-              className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm font-medium text-gray-200 transition-colors hover:border-blue-500 hover:text-white"
-            >
-              Temporary
+              {chatControlsCollapsed ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronUp className="h-4 w-4" />
+              )}
             </button>
           </div>
-          <p className="mt-3 text-xs text-gray-500">
-            Regular chats persist locally. Temporary chats stay in memory only.
-          </p>
+          {!chatControlsCollapsed && (
+            <>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => createAndSelectSession(false)}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+                >
+                  <Plus className="h-4 w-4" />
+                  New chat
+                </button>
+                <button
+                  onClick={() => createAndSelectSession(true)}
+                  className="rounded-lg border border-gray-700 bg-gray-900 px-3 py-2 text-sm font-medium text-gray-200 transition-colors hover:border-blue-500 hover:text-white"
+                >
+                  Temporary
+                </button>
+              </div>
+              <p className="mt-3 text-xs text-gray-500">
+                Regular chats persist locally. Temporary chats stay in memory only.
+              </p>
+            </>
+          )}
         </div>
 
         <div className="flex-1 space-y-2 overflow-y-auto p-3">
@@ -1214,9 +1302,9 @@ export default function AgentChat() {
         )}
 
         <div className="border-b border-gray-800 bg-gray-950/70 px-4 py-2">
-          <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-white">
+          <div className="flex min-w-0 items-center gap-2">
             <Network className="h-4 w-4 flex-shrink-0 text-cyan-400" />
-            <span>Federation</span>
+            <span className="text-sm font-semibold text-white">Federation</span>
             <span
               className={`rounded-full px-2 py-0.5 text-[10px] uppercase tracking-wide ${
                 federationEnabled
@@ -1229,39 +1317,60 @@ export default function AgentChat() {
             {federationLoading && (
               <span className="text-xs font-normal text-gray-500">checking peers...</span>
             )}
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-gray-400">
-            <span className="rounded-full border border-gray-800 bg-gray-900 px-2.5 py-1">
-              {federationEnabled && federation?.local_node
-                ? `${federation.local_node.display_name} on :${federation.local_node.api_port}`
-                : 'Local-only chat'}
-            </span>
-            <span className="rounded-full border border-gray-800 bg-gray-900 px-2.5 py-1">
-              {federationEnabled
-                ? `${onlineFederationPeers}/${availableFederationPeers.length} peers online`
-                : 'federation runtime off'}
-            </span>
-            <span className="rounded-full border border-gray-800 bg-gray-900 px-2.5 py-1">
-              {selectedFederationWorkerCount} worker
-              {selectedFederationWorkerCount === 1 ? '' : 's'} selected
-            </span>
-            <span className="rounded-full border border-gray-800 bg-gray-900 px-2.5 py-1">
-              {visibleFederationTasks.length} recent remote task
-              {visibleFederationTasks.length === 1 ? '' : 's'}
-            </span>
-            {federationEnabled && federation?.local_node && (
-              <span className="rounded-full border border-gray-800 bg-gray-900 px-2.5 py-1">
-                discovery {federation.local_node.discovery_mode}
+            {!federationBarCollapsed && federationEnabled && (
+              <span className="ml-1 text-xs text-gray-500">
+                {onlineFederationPeers}/{availableFederationPeers.length} online
+                {selectedFederationWorkerCount > 0 ? ` · ${selectedFederationWorkerCount} selected` : ''}
               </span>
             )}
+            <button
+              onClick={() => setFederationBarCollapsed((prev) => !prev)}
+              className="ml-auto rounded p-0.5 text-gray-500 transition-colors hover:bg-gray-800 hover:text-gray-300"
+              title={federationBarCollapsed ? 'Expand federation bar' : 'Collapse federation bar'}
+            >
+              {federationBarCollapsed ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronUp className="h-4 w-4" />
+              )}
+            </button>
           </div>
 
-          {latestFederationTask && (
-            <p className="mt-2 text-xs text-gray-500">
-              Latest remote task: {latestFederationTask.peerName} {latestFederationTask.status}{' '}
-              at {latestFederationTask.updatedAt.toLocaleTimeString()}.
-            </p>
+          {!federationBarCollapsed && (
+            <>
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-gray-400">
+                <span className="rounded-full border border-gray-800 bg-gray-900 px-2.5 py-1">
+                  {federationEnabled && federation?.local_node
+                    ? `${federation.local_node.display_name} on :${federation.local_node.api_port}`
+                    : 'Local-only chat'}
+                </span>
+                <span className="rounded-full border border-gray-800 bg-gray-900 px-2.5 py-1">
+                  {federationEnabled
+                    ? `${onlineFederationPeers}/${availableFederationPeers.length} peers online`
+                    : 'federation runtime off'}
+                </span>
+                <span className="rounded-full border border-gray-800 bg-gray-900 px-2.5 py-1">
+                  {selectedFederationWorkerCount} worker
+                  {selectedFederationWorkerCount === 1 ? '' : 's'} selected
+                </span>
+                <span className="rounded-full border border-gray-800 bg-gray-900 px-2.5 py-1">
+                  {visibleFederationTasks.length} recent remote task
+                  {visibleFederationTasks.length === 1 ? '' : 's'}
+                </span>
+                {federationEnabled && federation?.local_node && (
+                  <span className="rounded-full border border-gray-800 bg-gray-900 px-2.5 py-1">
+                    discovery {federation.local_node.discovery_mode}
+                  </span>
+                )}
+              </div>
+
+              {latestFederationTask && (
+                <p className="mt-2 text-xs text-gray-500">
+                  Latest remote task: {latestFederationTask.peerName} {latestFederationTask.status}{' '}
+                  at {latestFederationTask.updatedAt.toLocaleTimeString()}.
+                </p>
+              )}
+            </>
           )}
         </div>
 
@@ -1296,7 +1405,7 @@ export default function AgentChat() {
                     )}
                   </div>
                   <div
-                    className={`max-w-[85%] rounded-2xl px-4 py-3 ${
+                    className={`group/msg relative max-w-[85%] rounded-2xl px-4 py-3 ${
                       message.role === 'user'
                         ? 'bg-blue-600 text-white'
                         : 'border border-gray-700 bg-gray-800 text-gray-100'
@@ -1310,6 +1419,7 @@ export default function AgentChat() {
                     >
                       {formatAssistantMessageMeta(message)}
                     </p>
+                    <CopyButton text={message.content} />
                   </div>
                 </div>
               ))}
@@ -1347,15 +1457,20 @@ export default function AgentChat() {
         <div className="border-t border-gray-800 bg-gray-900 p-4">
           <div className="mx-auto flex max-w-5xl items-center gap-3">
             <div className="flex-1">
-              <input
+              <textarea
                 ref={inputRef}
-                type="text"
+                rows={1}
                 value={input}
-                onChange={(event) => setInput(event.target.value)}
+                onChange={(event) => {
+                  setInput(event.target.value);
+                  const el = event.target;
+                  el.style.height = 'auto';
+                  el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
+                }}
                 onKeyDown={handleKeyDown}
                 placeholder={connected ? 'Type a message...' : 'Connecting...'}
                 disabled={!connected || !activeSession}
-                className="w-full rounded-xl border border-gray-700 bg-gray-800 px-4 py-3 text-sm text-white placeholder-gray-500 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                className="w-full resize-none overflow-y-auto rounded-xl border border-gray-700 bg-gray-800 px-4 py-3 text-sm text-white placeholder-gray-500 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
               />
             </div>
             <button

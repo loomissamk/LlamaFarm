@@ -1,0 +1,28 @@
+[Unit]
+Description=NVIDIA V100 GPU Fan Control (SYS_FAN4)
+# Start after basic system is up; add nvidia-persistenced if you have it
+After=multi-user.target
+# Uncomment if nvidia-persistenced.service is installed:
+# After=nvidia-persistenced.service
+# Wants=nvidia-persistenced.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/v100-fan-control.py
+Restart=always
+RestartSec=2
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=v100-fan-control
+
+# Must run as root to write sysfs PWM nodes
+User=root
+
+# Conservative sandboxing — the daemon needs:
+#   - /sys/class/hwmon (writable)
+#   - nvidia-smi binary and /dev/nvidia*
+# PrivateDevices=true would block nvidia-smi, so leave it off.
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

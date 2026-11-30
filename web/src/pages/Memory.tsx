@@ -61,10 +61,6 @@ export default function Memory() {
     fetchEntries(search, categoryFilter);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') handleSearch();
-  };
-
   const categories = Array.from(new Set(entries.map((e) => e.category))).sort();
 
   const handleAdd = async () => {
@@ -157,15 +153,16 @@ export default function Memory() {
             className="inline-flex items-center gap-2 rounded-lg border border-amber-700/60 bg-amber-900/20 px-4 py-2 text-sm font-medium text-amber-300 transition-colors hover:bg-amber-900/30 disabled:opacity-50"
           >
             <Eraser className="h-4 w-4" />
-            {clearingScope === 'conversation' ? 'Clearing...' : 'Clear Chat History'}
+            {clearingScope === 'conversation' ? 'Clearing...' : 'Clear Conversation Memory'}
           </button>
           <button
             onClick={() => void handleClear('all')}
             disabled={clearingScope !== null}
             className="inline-flex items-center gap-2 rounded-lg border border-red-700/60 bg-red-900/20 px-4 py-2 text-sm font-medium text-red-300 transition-colors hover:bg-red-900/30 disabled:opacity-50"
+            title="Deletes ALL memory entries permanently"
           >
             <Trash2 className="h-4 w-4" />
-            {clearingScope === 'all' ? 'Clearing...' : 'Clear All'}
+            {clearingScope === 'all' ? 'Clearing...' : 'Clear All Memory'}
           </button>
           <button
             onClick={() => setShowForm(true)}
@@ -190,8 +187,7 @@ export default function Memory() {
           <input
             type="text"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={handleKeyDown}
+            onChange={(e) => { setSearch(e.target.value); fetchEntries(e.target.value, categoryFilter); }}
             placeholder="Search memory entries..."
             className="w-full bg-gray-900 border border-gray-700 rounded-lg pl-10 pr-4 py-2.5 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500"
           />
