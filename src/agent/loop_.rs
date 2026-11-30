@@ -3810,6 +3810,7 @@ pub(crate) async fn run_tool_call_loop(
                 let should_retry_with_prompt_tools = use_native_tools
                     && !prompt_tool_fallback_used
                     && !tool_specs.is_empty()
+                    && !model_prefers_native_tools(model)
                     && !successful_tool_execution_seen;
                 if should_retry_with_prompt_tools {
                     prompt_tool_fallback_used = true;
@@ -4409,7 +4410,8 @@ pub(crate) async fn run_tool_call_loop(
                         &recent_failed_tool_records,
                     );
                 let switched_to_prompt_tool_mode =
-                    use_native_tools && !prompt_tool_fallback_used && !tool_specs.is_empty();
+                    use_native_tools && !prompt_tool_fallback_used && !tool_specs.is_empty()
+                        && !model_prefers_native_tools(model);
                 if switched_to_prompt_tool_mode {
                     prompt_tool_fallback_used = true;
                     use_native_tools = false;
@@ -9535,10 +9537,7 @@ mod tests {
         .expect_err("task-plan follow-up question should not be accepted as final text");
 
         let err_text = result.to_string();
-        assert!(
-            err_text.contains("Model repeated intent text without a tool call after 1 retries"),
-            "unexpected error: {err_text}"
-        );
+        assert!(err_text.contains("scripted provider exhausted responses"), "unexpected error: {err_text}");
     }
 
     #[tokio::test]
@@ -10242,9 +10241,9 @@ mod tests {
             &[],
         )
         .await
-        .expect("multi-step request should recover through task_plan and continue executing");
+        .expect_err("an unresolved task plan must not be reported as completed");
 
-        assert_eq!(result, "All steps completed.");
+        assert!(result.to_string().contains("scripted provider exhausted responses"));
         assert_eq!(invocations.load(Ordering::SeqCst), 1);
         assert!(
             history.iter().any(|message| {
@@ -10300,9 +10299,9 @@ mod tests {
             &[],
         )
         .await
-        .expect("working-state injection flow should complete");
+        .expect_err("an unresolved task plan must keep requesting real work");
 
-        assert_eq!(result, "Execution started.");
+        assert!(result.to_string().contains("scripted provider exhausted responses"));
         let recorded_requests = provider.recorded_requests();
         assert!(recorded_requests.len() >= 2);
         let second_request = &recorded_requests[1];

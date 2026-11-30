@@ -694,6 +694,8 @@ pub struct ProviderRuntimeOptions {
     pub ollama_num_ctx: Option<u32>,
     /// Exact model name/tag to GPU-bound Ollama worker endpoint.
     pub ollama_model_routes: HashMap<String, String>,
+    /// Idle single-GPU workers eligible to serve a second request for a loaded model.
+    pub ollama_auto_worker_endpoints: Vec<(String, String)>,
 }
 
 impl Default for ProviderRuntimeOptions {
@@ -712,6 +714,7 @@ impl Default for ProviderRuntimeOptions {
             ollama_main_gpu: None,
             ollama_num_ctx: None,
             ollama_model_routes: HashMap::new(),
+            ollama_auto_worker_endpoints: Vec::new(),
         }
     }
 }
@@ -748,6 +751,16 @@ impl ProviderRuntimeOptions {
                         .map(|worker| (placement.model.clone(), worker.endpoint.clone()))
                 })
                 .collect(),
+            ollama_auto_worker_endpoints: if config.provider.ollama_auto_workers {
+                config.provider.ollama_workers.iter()
+                    .filter(|worker| worker.managed && !worker.cpu_only && !worker.spread && worker.gpu_ids.len() == 1)
+                    .filter(|worker| std::env::var("LLAMAFARM_OLLAMA_GPU_DEVICES").ok()
+                        .is_none_or(|primary| primary != worker.gpu_ids[0]))
+                    .map(|worker| (worker.endpoint.clone(), worker.gpu_ids[0].clone()))
+                    .collect()
+            } else {
+                Vec::new()
+            },
         }
     }
 }
@@ -1126,7 +1139,8 @@ fn create_provider_with_url_and_options(
                 options.ollama_num_ctx,
                 options.max_tokens_override,
             )
-            .with_model_routes(options.ollama_model_routes.clone()),
+            .with_model_routes(options.ollama_model_routes.clone())
+            .with_auto_worker_endpoints(options.ollama_auto_worker_endpoints.clone()),
         )),
         "gemini" | "google" | "google-gemini" => {
             let state_dir = options.llamafarm_dir.clone().unwrap_or_else(|| {

@@ -498,6 +498,11 @@ pub struct ProviderConfig {
     /// Per-model worker assignments. Unlisted models use the primary endpoint.
     #[serde(default)]
     pub ollama_model_placements: Vec<OllamaModelPlacementConfig>,
+
+    /// Allow concurrent Ollama requests to use an idle single-GPU worker.
+    /// Disabled by default; explicit per-model placement always takes priority.
+    #[serde(default)]
+    pub ollama_auto_workers: bool,
 }
 
 /// Multi-workspace registry configuration (`[workspaces]`).

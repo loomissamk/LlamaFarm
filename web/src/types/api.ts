@@ -107,6 +107,7 @@ export interface OllamaGpuPlacement {
   gpus: OllamaGpuDevice[];
   workers: OllamaGpuWorker[];
   placements: OllamaModelPlacement[];
+  auto_workers: boolean;
   managed_workers_supported: boolean;
   note: string;
 }

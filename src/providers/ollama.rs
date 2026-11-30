@@ -7,7 +7,8 @@ use async_trait::async_trait;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 
 pub const MAX_OLLAMA_CONTEXT_TOKENS: u32 = 262_144;
 const DEFAULT_OLLAMA_CONTEXT_TOKENS: u32 = 32_768;
@@ -33,6 +34,8 @@ pub struct OllamaProvider {
     base_url: String,
     /// Per-model routes to GPU-bound Ollama worker endpoints.
     model_routes: HashMap<String, String>,
+    auto_worker_endpoints: Vec<(String, String)>,
+    active_endpoints: Arc<Mutex<HashMap<String, usize>>>,
     api_key: Option<String>,
     reasoning_enabled: Option<bool>,
     /// Number of model layers to load onto GPU(s).
@@ -69,6 +72,21 @@ pub struct OllamaProvider {
     /// Cache of model-name → Ollama-reported capabilities (e.g. ["tools", "completion"]).
     /// Populated lazily on first `/api/show` call for each model.
     caps_cache: Arc<RwLock<HashMap<String, Vec<String>>>>,
+}
+
+struct ActiveEndpointGuard {
+    endpoint: String,
+    counts: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+impl Drop for ActiveEndpointGuard {
+    fn drop(&mut self) {
+        if let Ok(mut counts) = self.counts.lock() {
+            if let Some(count) = counts.get_mut(&self.endpoint) {
+                *count = count.saturating_sub(1);
+            }
+        }
+    }
 }
 
 // ─── Request Structures ───────────────────────────────────────────────────────
@@ -399,6 +417,8 @@ impl OllamaProvider {
         Self {
             base_url: Self::normalize_base_url(base_url.unwrap_or("http://localhost:11434")),
             model_routes: HashMap::new(),
+            auto_worker_endpoints: Vec::new(),
+            active_endpoints: Arc::new(Mutex::new(HashMap::new())),
             api_key,
             reasoning_enabled,
             gpu_layers,
@@ -428,6 +448,90 @@ impl OllamaProvider {
             })
             .collect();
         self
+    }
+
+    #[must_use]
+    pub fn with_auto_worker_endpoints(mut self, endpoints: Vec<(String, String)>) -> Self {
+        self.auto_worker_endpoints = endpoints.into_iter()
+            .map(|(endpoint, gpu_id)| (Self::normalize_base_url(&endpoint), gpu_id))
+            .filter(|(endpoint, gpu_id)| !endpoint.is_empty() && endpoint != &self.base_url && !gpu_id.is_empty())
+            .collect();
+        self
+    }
+
+    fn free_gpu_memory_mib(gpu_id: &str) -> Option<u64> {
+        let output = std::process::Command::new("nvidia-smi")
+            .args(["--query-gpu=uuid,memory.free", "--format=csv,noheader,nounits"])
+            .output().ok()?;
+        if !output.status.success() { return None; }
+        String::from_utf8_lossy(&output.stdout).lines().find_map(|line| {
+            let (uuid, free) = line.split_once(',')?;
+            (uuid.trim() == gpu_id).then(|| free.trim().parse::<u64>().ok()).flatten()
+        })
+    }
+
+    async fn model_memory_required_mib(&self, client: &Client, model: &str) -> Option<u64> {
+        let response = client.get(format!("{}/api/ps", self.base_url)).send().await.ok()?;
+        let body = response.error_for_status().ok()?.json::<serde_json::Value>().await.ok()?;
+        let models = body.get("models")?.as_array()?;
+        models.iter().find_map(|entry| {
+            let name = entry.get("name").or_else(|| entry.get("model"))?.as_str()?;
+            if Self::canonical_model_route_key(name) != Self::canonical_model_route_key(model) { return None; }
+            let bytes = entry.get("size_vram")?.as_u64()?;
+            (bytes > 0).then_some(bytes.div_ceil(1_048_576) + 768)
+        })
+    }
+
+    async fn select_chat_endpoint(&self, model: &str) -> (String, ActiveEndpointGuard) {
+        let primary = self.endpoint_for_model(model).to_string();
+        let auto_eligible = !self.model_routes.contains_key(&Self::canonical_model_route_key(model));
+        let primary_busy = self.active_endpoints.lock().ok()
+            .and_then(|counts| counts.get(&primary).copied())
+            .unwrap_or_default() > 0;
+        if auto_eligible && primary_busy {
+            let client = reqwest::Client::builder().timeout(Duration::from_secs(2)).build();
+            if let Ok(client) = client {
+                let mut required_mib = None;
+                for (endpoint, gpu_id) in &self.auto_worker_endpoints {
+                    let Ok(response) = client.get(format!("{endpoint}/api/ps")).send().await else { continue; };
+                    let Ok(status) = response.error_for_status() else { continue; };
+                    let Ok(body) = status.json::<serde_json::Value>().await else { continue; };
+                    let loaded = body.get("models").and_then(serde_json::Value::as_array)
+                        .is_some_and(|models| models.iter().any(|entry| {
+                            entry.get("name").or_else(|| entry.get("model"))
+                                .and_then(serde_json::Value::as_str)
+                                .is_some_and(|name| Self::canonical_model_route_key(name) == Self::canonical_model_route_key(model))
+                        }));
+                    let eligible = if loaded {
+                        true
+                    } else {
+                        let required = match required_mib {
+                            Some(required) => Some(required),
+                            None => {
+                                required_mib = self.model_memory_required_mib(&client, model).await;
+                                required_mib
+                            }
+                        };
+                        required.is_some_and(|required| Self::free_gpu_memory_mib(gpu_id).is_some_and(|free| free >= required))
+                    };
+                    if eligible {
+                        if let Ok(mut counts) = self.active_endpoints.lock() {
+                            if counts.get(&primary).copied().unwrap_or_default() > 0
+                                && counts.get(endpoint).copied().unwrap_or_default() == 0 {
+                                *counts.entry(endpoint.clone()).or_default() += 1;
+                                let guard = ActiveEndpointGuard { endpoint: endpoint.clone(), counts: self.active_endpoints.clone() };
+                                return (endpoint.clone(), guard);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(mut counts) = self.active_endpoints.lock() {
+            *counts.entry(primary.clone()).or_default() += 1;
+        }
+        let guard = ActiveEndpointGuard { endpoint: primary.clone(), counts: self.active_endpoints.clone() };
+        (primary, guard)
     }
 
     fn canonical_model_route_key(model: &str) -> String {
@@ -964,12 +1068,12 @@ impl OllamaProvider {
         let may_grow_context =
             !self.num_ctx_is_explicit && (self.adaptive_context || self.num_ctx.is_none());
 
-        let endpoint = self.endpoint_for_model(model);
+        let (endpoint, _active_guard) = self.select_chat_endpoint(model).await;
         let url = format!("{endpoint}/api/chat");
         let should_auth =
-            should_auth || (self.api_key.is_some() && !Self::is_local_endpoint_url(endpoint));
+            should_auth || (self.api_key.is_some() && !Self::is_local_endpoint_url(&endpoint));
         loop {
-            let request = self.build_chat_request(
+            let mut request = self.build_chat_request(
                 messages.clone(),
                 model,
                 temperature,
@@ -977,6 +1081,9 @@ impl OllamaProvider {
                 num_ctx,
                 max_tokens_override,
             );
+            if endpoint != self.endpoint_for_model(model) {
+                request.keep_alive = Some(KeepAlive::Duration("30s".to_string()));
+            }
 
             tracing::debug!(
                 "Ollama request: url={} model={} message_count={} temperature={} think={:?} tool_count={} num_ctx={} num_predict={:?}",
@@ -1585,6 +1692,18 @@ impl Provider for OllamaProvider {
         model: &str,
         temperature: f64,
     ) -> anyhow::Result<ChatResponse> {
+        self.chat_with_tools_capped(messages, tools, model, temperature, None)
+            .await
+    }
+
+    async fn chat_with_tools_capped(
+        &self,
+        messages: &[ChatMessage],
+        tools: &[serde_json::Value],
+        model: &str,
+        temperature: f64,
+        max_tokens: Option<u32>,
+    ) -> anyhow::Result<ChatResponse> {
         let (normalized_model, should_auth) = self.resolve_request_details(model)?;
 
         let api_messages = self.convert_messages(messages);
@@ -1594,12 +1713,13 @@ impl Provider for OllamaProvider {
         let tools_opt = if tools.is_empty() { None } else { Some(tools) };
 
         let response = self
-            .send_request(
+            .send_request_capped(
                 api_messages,
                 &normalized_model,
                 temperature,
                 should_auth,
                 tools_opt,
+                max_tokens,
             )
             .await?;
 
@@ -1804,6 +1924,30 @@ mod tests {
     use super::*;
     use wiremock::matchers::{body_partial_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn automatic_worker_handles_only_a_concurrent_request_for_a_loaded_model() {
+        let primary = MockServer::start().await;
+        let second = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/ps"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "models": [{"name": "qwen3.8:27b"}]
+            })))
+            .expect(1)
+            .mount(&second)
+            .await;
+        let provider = OllamaProvider::new(Some(&primary.uri()), None)
+            .with_auto_worker_endpoints(vec![(second.uri(), "GPU-test".to_string())]);
+        let (first, first_guard) = provider.select_chat_endpoint("qwen3.8:27b").await;
+        assert_eq!(first, primary.uri());
+        let (parallel, parallel_guard) = provider.select_chat_endpoint("qwen3.8:27b").await;
+        assert_eq!(parallel, second.uri());
+        drop(parallel_guard);
+        drop(first_guard);
+        let (later, _) = provider.select_chat_endpoint("qwen3.8:27b").await;
+        assert_eq!(later, primary.uri());
+    }
 
     #[test]
     fn default_url() {

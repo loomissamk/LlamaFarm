@@ -67,7 +67,12 @@ impl Tool for PackageManagerTool {
     }
 
     fn parameters_schema(&self) -> serde_json::Value {
-        let managers = available_package_managers();
+        let mut managers = available_package_managers();
+        if self.security.workspace_dir.join(".venv/bin/pip").is_file()
+            && !managers.contains(&"pip")
+        {
+            managers.push("pip");
+        }
         json!({
             "type": "object",
             "properties": {
@@ -111,7 +116,22 @@ impl Tool for PackageManagerTool {
             .and_then(|v| v.as_u64())
             .unwrap_or(DEFAULT_TIMEOUT_SECS);
 
-        if !available_package_managers().contains(&manager) {
+        // Policy must be checked before probing the host binary. A denied
+        // operation remains denied even on machines without that manager.
+        if MUTATING_OPS.contains(&operation) && self.security.block_high_risk_commands {
+            return Ok(ToolResult {
+                success: false,
+                output: String::new(),
+                error: Some(format!(
+                    "package_manager '{operation}' is blocked by security policy. \
+                    Set block_high_risk_commands = false (chaos_lab mode) to allow."
+                )),
+            });
+        }
+
+        let workspace_pip = manager == "pip"
+            && self.security.workspace_dir.join(".venv/bin/pip").is_file();
+        if !available_package_managers().contains(&manager) && !workspace_pip {
             return Ok(ToolResult {
                 success: false,
                 output: String::new(),
@@ -131,18 +151,6 @@ impl Tool for PackageManagerTool {
                     .collect()
             })
             .unwrap_or_default();
-
-        // Gate mutating operations.
-        if MUTATING_OPS.contains(&operation) && self.security.block_high_risk_commands {
-            return Ok(ToolResult {
-                success: false,
-                output: String::new(),
-                error: Some(format!(
-                    "package_manager '{operation}' is blocked by security policy. \
-                    Set block_high_risk_commands = false (chaos_lab mode) to allow."
-                )),
-            });
-        }
 
         let argv = build_argv(manager, operation, &packages, yes)?;
         if argv.is_empty() {

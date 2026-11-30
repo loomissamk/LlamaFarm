@@ -469,6 +469,19 @@ pub trait Provider: Send + Sync {
         })
     }
 
+    /// Tool-capable chat with a per-request output budget. Providers without
+    /// a native cap retain their existing tool behavior.
+    async fn chat_with_tools_capped(
+        &self,
+        messages: &[ChatMessage],
+        tools: &[serde_json::Value],
+        model: &str,
+        temperature: f64,
+        _max_tokens: Option<u32>,
+    ) -> anyhow::Result<ChatResponse> {
+        self.chat_with_tools(messages, tools, model, temperature).await
+    }
+
     /// Whether provider supports streaming responses.
     /// Default implementation returns false.
     fn supports_streaming(&self) -> bool {

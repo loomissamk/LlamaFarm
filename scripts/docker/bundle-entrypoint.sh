@@ -276,11 +276,29 @@ ensure_models() {
   return "$failed"
 }
 
+warm_default_model() {
+  local model="${LLAMAFARM_OLLAMA_WARM_MODEL:-}"
+  [ -n "$model" ] || return 0
+  if ! model_present "$model"; then
+    echo "warm model is not installed: $model" >&2
+    return 0
+  fi
+  local payload
+  payload="$(jq -nc --arg model "$model" '{model:$model,prompt:"",stream:false,keep_alive:-1}')"
+  if curl -fsS --max-time 600 -H 'Content-Type: application/json' \
+      -d "$payload" "$OLLAMA_HTTP_URL/api/generate" >/tmp/ollama-warm-response.json; then
+    echo "ollama model warmed on primary runtime: $model"
+  else
+    echo "could not warm ollama model: $model" >&2
+  fi
+}
+
 pull_models_background() {
   (
     if ! ensure_models; then
       echo "background ollama model pull failed" >&2
     fi
+    warm_default_model
   ) >/tmp/ollama-pull.log 2>&1 &
   PULL_PID=$!
 }

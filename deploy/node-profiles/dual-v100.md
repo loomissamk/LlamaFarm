@@ -14,10 +14,10 @@ with `GET /api/ollama/gpu-placement` before changing routes.
 
 ## Two Qwen instances
 
-1. Set `LLAMAFARM_OLLAMA_GPU_DEVICES` in the bundle's `.env` to the UUID for
-   Kilo's primary Ollama GPU. Recreate the bundle at a maintenance point so
-   the bundled Ollama process inherits the new binding. The gateway still sees
-   both cards for placement.
+1. Expose both GPUs to the bundle (`NVIDIA_VISIBLE_DEVICES=all`) and set
+   `LLAMAFARM_OLLAMA_GPU_DEVICES` to GPU 0's UUID. The bundle entrypoint pins
+   its Ollama process to GPU 0 while the gateway can inventory both cards.
+   Recreate the bundle at a maintenance point after changing the binding.
 2. In **Integrations → Runtime preference → Advanced runtime pools**, add a
    managed runtime on the second GPU UUID, save it, and select **Start / reconcile**.
 3. Route the LlamaFarm dashboard's Qwen model to that worker. The Kilo provider
@@ -26,6 +26,16 @@ with `GET /api/ollama/gpu-placement` before changing routes.
    Qwen instance at the same time.
 4. Confirm the two processes and GPU memory with the placement API, each
    runtime's `/api/ps`, and host `nvidia-smi` under simultaneous requests.
+
+The GPU layout in Integrations accepts model drops on GPU 0, GPU 1, or the
+combined pool. **Pin copy** loads the same tag on a second worker without
+changing the preferred route. **Auto add a model worker** is off by default;
+when enabled, LlamaFarm starts a single-GPU worker on each non-primary GPU.
+Overlapping requests use a secondary only when its model is already loaded or
+its GPU has enough free memory for the primary model plus headroom. Automatic
+requests release a newly loaded copy after 30 seconds of idle time. Explicit
+per-model routes take priority. A training job occupying GPU 1 leaves those
+requests on GPU 0; it is never stopped or moved by LlamaFarm.
 
 ## One larger model across both GPUs
 

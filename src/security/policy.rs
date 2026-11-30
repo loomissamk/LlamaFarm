@@ -1504,6 +1504,27 @@ fn path_is_under(path: &Path, root: &str) -> bool {
     path.starts_with(Path::new(root))
 }
 
+fn canonicalize_existing_prefix(path: &Path) -> PathBuf {
+    if !path.is_absolute() {
+        return path.to_path_buf();
+    }
+    let mut cursor = path;
+    let mut suffix = Vec::new();
+    loop {
+        if let Ok(mut canonical) = cursor.canonicalize() {
+            for component in suffix.into_iter().rev() {
+                canonical.push(component);
+            }
+            return canonical;
+        }
+        let (Some(name), Some(parent)) = (cursor.file_name(), cursor.parent()) else {
+            return path.to_path_buf();
+        };
+        suffix.push(name.to_os_string());
+        cursor = parent;
+    }
+}
+
 fn path_match_depth(path: &Path, root: &Path) -> Option<usize> {
     path.starts_with(root).then(|| root.components().count())
 }
@@ -2467,10 +2488,7 @@ impl SecurityPolicy {
         include_workspace_root: bool,
     ) -> Option<usize> {
         let workspace_match = if include_workspace_root {
-            let workspace_root = self
-                .workspace_dir
-                .canonicalize()
-                .unwrap_or_else(|_| self.workspace_dir.clone());
+            let workspace_root = canonicalize_existing_prefix(&self.workspace_dir);
             // +1 so the configured workspace_dir beats a forbidden_path at the
             // same prefix depth (e.g. workspace=/tmp vs. forbidden=/tmp).
             path_match_depth(path, &workspace_root).map(|d| d + 1)
@@ -2480,7 +2498,7 @@ impl SecurityPolicy {
 
         self.allowed_roots
             .iter()
-            .map(|root| root.canonicalize().unwrap_or_else(|_| root.clone()))
+            .map(|root| canonicalize_existing_prefix(root))
             .filter_map(|root| path_match_depth(path, &root))
             .chain(workspace_match)
             .max()
@@ -2490,6 +2508,7 @@ impl SecurityPolicy {
         self.forbidden_paths
             .iter()
             .map(|forbidden| expand_user_path(forbidden))
+            .map(|forbidden| canonicalize_existing_prefix(&forbidden))
             .filter_map(|forbidden_path| path_match_depth(path, &forbidden_path))
             .max()
     }
@@ -2499,9 +2518,10 @@ impl SecurityPolicy {
         path: &Path,
         include_workspace_root: bool,
     ) -> Option<bool> {
+        let normalized_path = canonicalize_existing_prefix(path);
         match (
-            self.best_allowed_path_match_depth(path, include_workspace_root),
-            self.best_forbidden_path_match_depth(path),
+            self.best_allowed_path_match_depth(&normalized_path, include_workspace_root),
+            self.best_forbidden_path_match_depth(&normalized_path),
         ) {
             (Some(allowed), Some(forbidden)) => Some(allowed > forbidden),
             (Some(_), None) => Some(true),
@@ -2599,6 +2619,12 @@ impl SecurityPolicy {
     /// Validate that a resolved path is inside the workspace or an allowed root.
     /// Call this AFTER joining `workspace_dir` + relative path and canonicalizing.
     pub fn is_resolved_path_allowed(&self, resolved: &Path) -> bool {
+        if resolved
+            .components()
+            .any(|component| matches!(component, std::path::Component::ParentDir))
+        {
+            return false;
+        }
         if is_allowed_pseudo_device_path(resolved) {
             return true;
         }

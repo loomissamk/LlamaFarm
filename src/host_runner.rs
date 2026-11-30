@@ -1001,9 +1001,18 @@ async fn read_job_status(state_dir: &Path, job_id: &str) -> Result<HostJobStatus
             )
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let running = metadata
-                .pid
-                .is_some_and(|pid| PathBuf::from(format!("/proc/{pid}")).exists());
+            let running = metadata.pid.is_some_and(|pid| {
+                #[cfg(target_os = "linux")]
+                {
+                    PathBuf::from(format!("/proc/{pid}")).exists()
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    i32::try_from(pid).ok().is_some_and(|pid| {
+                        nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid), None).is_ok()
+                    })
+                }
+            });
             (
                 if running {
                     HostJobState::Running

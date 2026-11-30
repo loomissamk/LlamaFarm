@@ -496,6 +496,7 @@ export function getOllamaGpuPlacement(): Promise<OllamaGpuPlacement> {
 export function putOllamaGpuPlacement(body: {
   workers: OllamaGpuWorker[];
   placements: OllamaModelPlacement[];
+  auto_workers: boolean;
 }): Promise<{ status: string }> {
   return apiFetch('/api/ollama/gpu-placement', { method: 'PUT', body: JSON.stringify(body) });
 }

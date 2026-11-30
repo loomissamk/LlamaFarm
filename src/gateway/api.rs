@@ -4593,6 +4593,8 @@ pub struct OllamaGpuPlacementPutBody {
     workers: Vec<OllamaWorkerConfig>,
     #[serde(default)]
     placements: Vec<OllamaModelPlacementConfig>,
+    #[serde(default)]
+    auto_workers: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -4665,6 +4667,7 @@ pub async fn handle_api_ollama_gpu_placement_get(
         "gpus": query_ollama_gpu_devices(),
         "workers": workers,
         "placements": config.provider.ollama_model_placements,
+        "auto_workers": config.provider.ollama_auto_workers,
         "managed_workers_supported": which::which("docker").is_ok(),
         "note": "Exact per-model placement uses one GPU-bound Ollama worker per GPU set. Unassigned models use the primary Ollama endpoint.",
     }))
@@ -4683,6 +4686,7 @@ pub async fn handle_api_ollama_gpu_placement_put(
     let mut updated = state.config.lock().clone();
     updated.provider.ollama_workers = body.workers;
     updated.provider.ollama_model_placements = body.placements;
+    updated.provider.ollama_auto_workers = body.auto_workers;
     if let Err(error) = updated.validate() {
         return (
             StatusCode::BAD_REQUEST,
@@ -5455,6 +5459,8 @@ pub async fn handle_api_run_cancel(
     let mut live_cancelled = false;
     if let Some(session_id) = snapshot.meta.session_id.as_deref() {
         live_cancelled = crate::gateway::ws::cancel_run_by_session(session_id).await;
+    } else if snapshot.meta.channel == "agent_api" {
+        live_cancelled = super::cancel_agent_api_run(&run_id);
     }
     let forced = crate::agent::run_ledger::force_cancel_on_disk(&workspace_dir, &run_id);
 

@@ -3973,13 +3973,22 @@ pub fn build_system_prompt_with_mode(
     let mut prompt = String::with_capacity(8192);
 
     // ── 1. Tooling ──────────────────────────────────────────────
+    // Native providers receive these descriptions and schemas in the tool
+    // payload. Repeating every description in the prompt wastes context and
+    // can make the model treat prose as a second tool interface.
     if !tools.is_empty() {
         prompt.push_str("## Tools\n\n");
-        prompt.push_str("You have access to the following tools:\n\n");
-        for (name, desc) in tools {
-            let _ = writeln!(prompt, "- **{name}**: {desc}");
+        if native_tools {
+            prompt.push_str("Available native tools: ");
+            prompt.push_str(&tools.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", "));
+            prompt.push_str(". Follow the supplied tool schemas.\n\n");
+        } else {
+            prompt.push_str("You have access to the following tools:\n\n");
+            for (name, desc) in tools {
+                let _ = writeln!(prompt, "- **{name}**: {desc}");
+            }
+            prompt.push('\n');
         }
-        prompt.push('\n');
     }
 
     // ── 1b. Hardware (when gpio/arduino tools present) ───────────
@@ -9391,6 +9400,25 @@ BTC is currently around $65,000 based on latest tool output."#
             "missing Date/Time"
         );
         assert!(prompt.contains("## Runtime"), "missing Runtime section");
+    }
+
+    #[test]
+    fn native_prompt_uses_tool_payload_instead_of_duplicate_descriptions() {
+        let ws = make_workspace();
+        let tools = vec![("shell", "Run commands on the machine")];
+        let prompt = build_system_prompt_with_mode(
+            ws.path(),
+            "qwen3.8-unqwen:27b-256k",
+            &tools,
+            &[],
+            None,
+            None,
+            true,
+            crate::config::SkillsPromptInjectionMode::Full,
+        );
+        assert!(prompt.contains("Available native tools: shell"));
+        assert!(!prompt.contains("Run commands on the machine"));
+        assert!(prompt.contains("## Your Task"));
     }
 
     #[test]

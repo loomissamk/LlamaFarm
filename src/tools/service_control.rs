@@ -92,7 +92,8 @@ impl Tool for ServiceControlTool {
         daemon-reload, logs (journalctl). Read-only ops (status/logs/is-active) are always \
         permitted. Mutating ops require chaos_lab mode. When the host runner is configured, \
         commands target the host; otherwise they target the current runtime. Set user_scope=true \
-        to manage the current user's systemd units without requiring system-level privileges."
+        for units started with systemctl --user, including transient user services. For logs, \
+        an empty system journal result is also checked against the user journal."
     }
 
     fn parameters_schema(&self) -> serde_json::Value {
@@ -140,7 +141,7 @@ impl Tool for ServiceControlTool {
                 },
                 "user_scope": {
                     "type": "boolean",
-                    "description": "Use the current user's systemd manager (systemctl --user / journalctl --user)",
+                    "description": "Set true for any unit started with systemctl --user or systemd-run --user (systemctl --user / journalctl --user)",
                     "default": false
                 },
                 "timeout_secs": timeout_schema
@@ -224,7 +225,17 @@ impl Tool for ServiceControlTool {
                 lines.to_string(),
                 "--no-pager".to_string(),
             ]);
-            return self.run(&argv, timeout_secs).await;
+            let result = self.run(&argv, timeout_secs).await?;
+            if !user_scope && result.success && result.output.trim() == "-- No entries --" {
+                let mut user_argv = vec!["journalctl".to_string(), "--user".to_string()];
+                user_argv.extend(argv.into_iter().skip(1));
+                let mut user_result = self.run(&user_argv, timeout_secs).await?;
+                if user_result.success && user_result.output.trim() != "-- No entries --" {
+                    user_result.output = format!("[user journal]\n{}", user_result.output);
+                    return Ok(user_result);
+                }
+            }
+            return Ok(result);
         }
 
         // Special case: list-units
@@ -609,5 +620,50 @@ mod tests {
         server.await.unwrap();
         assert!(result.success, "{:?}", result.error);
         assert_eq!(result.output, "host service active\n");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn empty_system_logs_retry_user_journal() {
+        let temp = tempfile::tempdir().unwrap();
+        let socket_path = temp.path().join("host-runner.sock");
+        let listener = UnixListener::bind(&socket_path).unwrap();
+        let server = tokio::spawn(async move {
+            for (expected, output) in [
+                ("journalctl -u example.service -n 5 --no-pager", "-- No entries --\n"),
+                ("journalctl --user -u example.service -n 5 --no-pager", "user log line\n"),
+            ] {
+                let (stream, _) = listener.accept().await.unwrap();
+                let (read_half, mut write_half) = stream.into_split();
+                let mut line = String::new();
+                BufReader::new(read_half).read_line(&mut line).await.unwrap();
+                let request: HostRunnerRequest = serde_json::from_str(&line).unwrap();
+                match &request.operation {
+                    HostRunnerOperation::Exec { command, .. } => assert_eq!(command, expected),
+                    operation => panic!("unexpected operation: {operation:?}"),
+                }
+                let response = HostRunnerResponse {
+                    protocol_version: HOST_RUNNER_PROTOCOL_VERSION,
+                    request_id: request.request_id,
+                    success: true,
+                    result: Some(HostRunnerResult::Exec {
+                        exit_code: Some(0),
+                        stdout: output.to_string(),
+                        stderr: String::new(),
+                        timed_out: false,
+                    }),
+                    error: None,
+                };
+                let mut wire = serde_json::to_vec(&response).unwrap();
+                wire.push(b'\n');
+                write_half.write_all(&wire).await.unwrap();
+            }
+        });
+
+        let tool = ServiceControlTool::new(permissive()).with_host_runner(socket_path, 0);
+        let result = tool.execute(json!({"operation": "logs", "unit": "example.service", "lines": 5})).await.unwrap();
+        server.await.unwrap();
+        assert!(result.success, "{:?}", result.error);
+        assert_eq!(result.output, "[user journal]\nuser log line\n");
     }
 }

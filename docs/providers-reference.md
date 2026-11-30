@@ -278,6 +278,15 @@ default_provider = "custom:https://your-api.example.com"
 default_provider = "anthropic-custom:https://your-api.example.com"
 ```
 
+The LlamaFarm gateway's inbound `POST /v1/chat/completions` accepts
+`stream_options: {"include_usage": true}`. For native tool calls it sends a
+final OpenAI-compatible usage chunk before `[DONE]`, using the token counts
+reported by Ollama. Without that option, the stream omits the usage chunk.
+For Kilo's `@ai-sdk/openai-compatible` provider, set
+`provider.<name>.options.includeUsage` to `true` to request the chunk.
+The model's configured context length remains the combined input and output
+budget.
+
 ## MiniMax OAuth Setup (config.toml)
 
 Set the MiniMax provider and OAuth placeholder in config:

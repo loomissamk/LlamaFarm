@@ -136,7 +136,7 @@ impl Tool for HostExecTool {
                 },
                 "cwd": {
                     "type": "string",
-                    "description": "Required absolute host working directory for exec or spawn"
+                    "description": "Required absolute directory on the Docker host that the host-runner user can access. Use /tmp for host-wide commands; container paths such as /root may be inaccessible on the host."
                 },
                 "timeout_secs": timeout_schema,
                 "job_id": {

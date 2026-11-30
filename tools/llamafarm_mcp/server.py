@@ -52,6 +52,15 @@ mcp = MCPServer(
     ),
 )
 
+MCP_TOOL_PROFILE = os.environ.get("LLAMAFARM_MCP_TOOL_PROFILE", "full").strip().lower()
+
+
+def register_tool(*, include_in_kilo: bool = True):
+    """Avoid advertising redundant self-chat and batch tools to Kilo."""
+    if MCP_TOOL_PROFILE == "kilo" and not include_in_kilo:
+        return lambda function: function
+    return mcp.tool()
+
 
 def _post_chat(messages: list[dict[str, str]], max_tokens: int | None, timeout: float) -> dict[str, Any]:
     payload: dict[str, Any] = {
@@ -137,7 +146,7 @@ def _run_id(value: str) -> str:
     return value
 
 
-@mcp.tool()
+@register_tool(include_in_kilo=False)
 def llamafarm_chat(prompt: str, system: str = "", max_tokens: int = 1024) -> str:
     """Ask the remote LlamaFarm node's local model a single question.
 
@@ -162,7 +171,7 @@ def llamafarm_chat(prompt: str, system: str = "", max_tokens: int = 1024) -> str
     return content + footer
 
 
-@mcp.tool()
+@register_tool()
 def llamafarm_agent(prompt: str, timeout_seconds: int = DEFAULT_AGENT_TIMEOUT) -> str:
     """Run a tool-capable LlamaFarm task on the remote node.
 
@@ -182,7 +191,7 @@ def llamafarm_agent(prompt: str, timeout_seconds: int = DEFAULT_AGENT_TIMEOUT) -
     return _post_agent(prompt, max(timeout_seconds, MIN_AGENT_TIMEOUT))
 
 
-@mcp.tool()
+@register_tool(include_in_kilo=False)
 def llamafarm_conversation(messages: list[dict[str, str]], max_tokens: int = 1024) -> str:
     """Multi-turn conversation with the remote LlamaFarm node's local model.
 
@@ -207,7 +216,7 @@ def llamafarm_conversation(messages: list[dict[str, str]], max_tokens: int = 102
     return content + footer
 
 
-@mcp.tool()
+@register_tool(include_in_kilo=False)
 async def llamafarm_delegate_batch(tasks: list[dict[str, str]], max_tokens: int = 512) -> str:
     """Run 1–4 independent text delegates concurrently on the configured model.
 
@@ -266,7 +275,7 @@ async def llamafarm_delegate_batch(tasks: list[dict[str, str]], max_tokens: int 
                        "results": results}, indent=2)
 
 
-@mcp.tool()
+@register_tool(include_in_kilo=False)
 async def llamafarm_agent_batch(tasks: list[dict[str, str]], timeout_seconds: int = DEFAULT_AGENT_TIMEOUT) -> str:
     """Run 1-4 independent tool-capable LlamaFarm agents via POST /agent.
 

@@ -30,6 +30,7 @@ export default function OllamaGpuPlacementPanel({
   const [data, setData] = useState<OllamaGpuPlacement | null>(null);
   const [workers, setWorkers] = useState<OllamaGpuWorker[]>([]);
   const [placements, setPlacements] = useState<OllamaModelPlacement[]>([]);
+  const [autoWorkers, setAutoWorkers] = useState(false);
   const [busy, setBusy] = useState('');
   const [message, setMessage] = useState('');
 
@@ -38,6 +39,7 @@ export default function OllamaGpuPlacementPanel({
     setData(next);
     setWorkers(next.workers);
     setPlacements(next.placements);
+    setAutoWorkers(next.auto_workers ?? false);
   };
 
   useEffect(() => {
@@ -80,11 +82,61 @@ export default function OllamaGpuPlacementPanel({
     )));
   };
 
+  const isPrimaryGpu = (uuid: string, index: number) => {
+    const binding = data?.primary_gpu_devices?.trim();
+    return binding ? binding.split(',').some((item) => item.trim() === uuid || item.trim() === String(index)) : index === 0;
+  };
+
+  const gpuWorker = (current: OllamaGpuWorker[], uuid: string, index: number) => {
+    const existing = current.find((worker) => worker.managed && !worker.cpu_only && worker.gpu_ids.length === 1 && worker.gpu_ids[0] === uuid);
+    if (existing) return { workers: current, workerId: existing.id };
+    let id = `auto-gpu-${index}`;
+    let suffix = 2;
+    while (current.some((worker) => worker.id === id)) id = `auto-gpu-${index}-${suffix++}`;
+    return {
+      workers: [...current, { id, label: `GPU ${index} model worker`, endpoint: workerEndpoint(id), gpu_ids: [uuid], spread: false, cpu_only: false, managed: true }],
+      workerId: id,
+    };
+  };
+
+  const pinOnGpu = async (uuid: string, index: number) => {
+    if (!currentModel) return;
+    setBusy(`pin:${uuid}`); setMessage('');
+    try {
+      if (isPrimaryGpu(uuid, index)) {
+        await setOllamaModelResidency(currentModel, null, 'load');
+      } else {
+        const next = gpuWorker(workers, uuid, index);
+        if (next.workers !== workers) await putOllamaGpuPlacement({ workers: next.workers, placements, auto_workers: autoWorkers });
+        const worker = next.workers.find((item) => item.id === next.workerId);
+        if (worker && !worker.reachable) await manageOllamaGpuWorker(next.workerId, 'reconcile');
+        await setOllamaModelResidency(currentModel, next.workerId, 'load');
+      }
+      setMessage(`${currentModel} loaded on GPU ${index}.`);
+      await refresh();
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Could not load model copy'); }
+    finally { setBusy(''); }
+  };
+
   const save = async () => {
     setBusy('save'); setMessage('');
     try {
-      await putOllamaGpuPlacement({ workers, placements: placements.filter((item) => item.model && item.worker_id) });
-      setMessage('Runtime definitions and model routes applied live.');
+      let nextWorkers = workers;
+      if (autoWorkers && data) {
+        for (const gpu of data.gpus) {
+          if (isPrimaryGpu(gpu.uuid, gpu.index)) continue;
+          nextWorkers = gpuWorker(nextWorkers, gpu.uuid, gpu.index).workers;
+        }
+      }
+      await putOllamaGpuPlacement({ workers: nextWorkers, placements: placements.filter((item) => item.model && item.worker_id), auto_workers: autoWorkers });
+      for (const worker of nextWorkers) {
+        const shouldStart = worker.managed && !worker.reachable && (autoWorkers || placements.some((item) => item.worker_id === worker.id));
+        if (!shouldStart) continue;
+        await manageOllamaGpuWorker(worker.id, 'reconcile');
+        const modelsToLoad = placements.filter((item) => item.worker_id === worker.id).map((item) => item.model);
+        for (const model of modelsToLoad) await setOllamaModelResidency(model, worker.id, 'load');
+      }
+      setMessage(autoWorkers ? 'Automatic workers enabled. They will use a free GPU for overlapping requests.' : 'Runtime definitions and model routes applied live.');
       await refresh();
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Save failed'); }
     finally { setBusy(''); }
@@ -95,7 +147,7 @@ export default function OllamaGpuPlacementPanel({
     setBusy(`preference:${currentModel}`); setMessage('');
     const nextPlacements = withModelPlacement(placements, currentModel, workerId);
     try {
-      await putOllamaGpuPlacement({ workers, placements: nextPlacements });
+      await putOllamaGpuPlacement({ workers, placements: nextPlacements, auto_workers: autoWorkers });
       const selectedWorker = workers.find((worker) => worker.id === workerId);
       setMessage(
         `${currentModel} now prefers ${selectedWorker?.label || selectedWorker?.id || primaryRuntimeLabel(data.gpus, data.primary_gpu_devices)}.`,
@@ -136,6 +188,34 @@ export default function OllamaGpuPlacementPanel({
     if (!routableModels.includes(model)) return;
     setPlacements((current) => withModelPlacement(current, model, workerId));
     setMessage(`${model} route staged. Save to apply.`);
+  };
+  const routeDroppedModelToGpu = (event: DragEvent<HTMLElement>, uuid: string, index: number) => {
+    event.preventDefault();
+    const model = event.dataTransfer.getData('text/plain');
+    if (!routableModels.includes(model)) return;
+    if (isPrimaryGpu(uuid, index)) {
+      setPlacements((current) => withModelPlacement(current, model, ''));
+    } else {
+      const next = gpuWorker(workers, uuid, index);
+      setWorkers(next.workers);
+      setPlacements((current) => withModelPlacement(current, model, next.workerId));
+    }
+    setMessage(`${model} assigned to GPU ${index}. Save GPU setup to apply.`);
+  };
+  const routeDroppedModelToCombined = (event: DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    const model = event.dataTransfer.getData('text/plain');
+    if (!data || data.gpus.length < 2 || !routableModels.includes(model)) return;
+    const gpuIds = data.gpus.map((gpu) => gpu.uuid);
+    const existing = workers.find((worker) => worker.managed && worker.spread && gpuIds.every((id) => worker.gpu_ids.includes(id)));
+    let id = existing?.id ?? 'dual-gpu';
+    if (!existing) {
+      let suffix = 2;
+      while (workers.some((worker) => worker.id === id)) id = `dual-gpu-${suffix++}`;
+      setWorkers([...workers, { id, label: 'Combined GPU model worker', endpoint: workerEndpoint(id), gpu_ids: gpuIds, spread: true, cpu_only: false, managed: true }]);
+    }
+    setPlacements((current) => withModelPlacement(current, model, id));
+    setMessage(`${model} assigned to the combined GPU worker. Save GPU setup to apply.`);
   };
 
   return (
@@ -181,6 +261,47 @@ export default function OllamaGpuPlacementPanel({
           The bundled Ollama process can use every GPU. Set LLAMAFARM_OLLAMA_GPU_DEVICES to a GPU UUID before reserving another card for a worker or training.
         </p>
       )}
+
+      <div className="mt-5 border-t border-gray-800 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h4 className="text-sm font-medium text-white">GPU layout</h4>
+            <p className="mt-1 text-xs text-gray-400">Drag a model onto a GPU to set its preferred route. Use Pin copy to keep the same model loaded on another GPU.</p>
+          </div>
+          <label className="flex items-center gap-2 text-sm text-gray-200">
+            <input type="checkbox" checked={autoWorkers} onChange={(event) => setAutoWorkers(event.target.checked)} disabled={!!busy} />
+            Auto add a model worker when GPU 0 is busy
+          </label>
+        </div>
+        <p className="mt-2 text-xs text-gray-500">Automatic workers are off by default. Explicit model routes always take priority.</p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {routableModels.map((model) => (
+            <span key={model} draggable onDragStart={(event) => event.dataTransfer.setData('text/plain', model)} className="cursor-grab rounded border border-gray-700 bg-gray-950 px-2 py-1 text-xs text-gray-200" title="Drag onto a GPU card">{model}</span>
+          ))}
+        </div>
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          {data?.gpus.map((gpu) => {
+            const gpuWorkers = workers.filter((worker) => worker.gpu_ids.includes(gpu.uuid));
+            const loaded = [...new Set(gpuWorkers.flatMap((worker) => worker.loaded_models ?? []))];
+            return (
+              <div key={gpu.uuid} onDragOver={(event) => event.preventDefault()} onDrop={(event) => routeDroppedModelToGpu(event, gpu.uuid, gpu.index)} className="rounded-lg border border-dashed border-gray-600 bg-gray-950 p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div><p className="font-medium text-white">GPU {gpu.index} · {gpu.name}</p><p className="text-xs text-gray-500">{Math.round(gpu.memory_total_mb / 1024)} GB · {isPrimaryGpu(gpu.uuid, gpu.index) ? 'Primary at startup' : `${gpuWorkers.length} worker(s)`}</p></div>
+                  <button type="button" disabled={!!busy || !currentModel} onClick={() => void pinOnGpu(gpu.uuid, gpu.index)} className="rounded border border-violet-600 px-2 py-1 text-xs text-violet-200 disabled:opacity-40">Pin copy</button>
+                </div>
+                <p className="mt-3 text-xs text-gray-400">{loaded.length ? `Loaded: ${loaded.join(', ')}` : 'Drop a model here or pin a copy.'}</p>
+              </div>
+            );
+          })}
+        </div>
+        {data && data.gpus.length > 1 && (
+          <div onDragOver={(event) => event.preventDefault()} onDrop={routeDroppedModelToCombined} className="mt-3 rounded-lg border border-dashed border-violet-700 bg-gray-950 p-4 text-sm text-gray-200">
+            <p className="font-medium">Combined GPUs · larger models</p>
+            <p className="mt-1 text-xs text-gray-400">Drop a model here to create a worker with all detected GPUs and Ollama spread enabled. Check actual GPU memory after loading; Ollama may keep a model that fits on one GPU there.</p>
+          </div>
+        )}
+        <div className="mt-3 flex justify-end"><button type="button" disabled={!!busy} onClick={() => void save()} className="inline-flex items-center gap-2 rounded bg-blue-600 px-3 py-2 text-sm text-white disabled:opacity-40"><Save className="h-4 w-4" />Save GPU setup</button></div>
+      </div>
 
       <details className="group mt-5 border-t border-gray-800 pt-4">
         <summary className="cursor-pointer select-none text-sm font-medium text-gray-300 hover:text-white">

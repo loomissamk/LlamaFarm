@@ -5,13 +5,11 @@
 //! library, `curl`, Aura) to send chat requests through the gateway.
 
 use super::AppState;
-use crate::providers::traits::{ChatMessage, StreamOptions};
-#[cfg(test)]
-use crate::providers::traits::ChatResponse;
+use crate::providers::traits::{ChatMessage, ChatResponse, StreamOptions};
 use axum::{
     body::Body,
     extract::{ConnectInfo, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Json},
 };
 use futures_util::StreamExt;
@@ -41,6 +39,9 @@ pub struct ChatCompletionsRequest {
     /// Whether to stream the response as SSE events.
     #[serde(default)]
     pub stream: Option<bool>,
+    /// OpenAI streaming usage request. Kilo uses this to track context.
+    #[serde(default)]
+    pub stream_options: Option<ChatCompletionsStreamOptions>,
     /// Maximum number of tokens to generate. Falls back to the provider's
     /// configured default when absent.
     #[serde(default)]
@@ -53,6 +54,12 @@ pub struct ChatCompletionsRequest {
     /// underlying provider call always allows the model to choose freely).
     #[serde(default)]
     pub tool_choice: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ChatCompletionsStreamOptions {
+    #[serde(default)]
+    pub include_usage: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -84,6 +91,7 @@ where
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum ContentValue {
+        Null,
         Text(String),
         Parts(Vec<ContentPart>),
     }
@@ -94,6 +102,7 @@ where
     }
 
     match ContentValue::deserialize(deserializer)? {
+        ContentValue::Null => Ok(String::new()),
         ContentValue::Text(text) => Ok(text),
         ContentValue::Parts(parts) => Ok(parts
             .into_iter()
@@ -159,6 +168,8 @@ struct ChatCompletionsChunk {
     created: u64,
     model: String,
     choices: Vec<ChunkChoice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    usage: Option<ChatCompletionsUsage>,
 }
 
 #[derive(Debug, Serialize)]
@@ -176,6 +187,55 @@ struct ChunkDelta {
     content: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_calls: Option<Vec<DeltaToolCall>>,
+}
+
+fn usage_for_response(messages: &[ChatMessage], response: &ChatResponse) -> ChatCompletionsUsage {
+    let estimated_prompt = messages
+        .iter()
+        .map(|message| message.content.len() / 4)
+        .sum::<usize>();
+    let estimated_completion = (response.text_or_empty().len()
+        + response
+            .tool_calls
+            .iter()
+            .map(|call| call.arguments.len())
+            .sum::<usize>())
+        / 4;
+    let prompt_tokens = response
+        .usage
+        .as_ref()
+        .and_then(|usage| usage.input_tokens)
+        .map(|count| u32::try_from(count).unwrap_or(u32::MAX))
+        .unwrap_or_else(|| u32::try_from(estimated_prompt).unwrap_or(u32::MAX));
+    let completion_tokens = response
+        .usage
+        .as_ref()
+        .and_then(|usage| usage.output_tokens)
+        .map(|count| u32::try_from(count).unwrap_or(u32::MAX))
+        .unwrap_or_else(|| u32::try_from(estimated_completion).unwrap_or(u32::MAX));
+    ChatCompletionsUsage {
+        prompt_tokens,
+        completion_tokens,
+        total_tokens: prompt_tokens.saturating_add(completion_tokens),
+    }
+}
+
+fn streaming_usage_event(
+    id: &str,
+    created: u64,
+    model: &str,
+    usage: ChatCompletionsUsage,
+) -> String {
+    let chunk = ChatCompletionsChunk {
+        id: id.to_string(),
+        object: "chat.completion.chunk",
+        created,
+        model: model.to_string(),
+        choices: vec![],
+        usage: Some(usage),
+    };
+    let json = serde_json::to_string(&chunk).unwrap_or_else(|_| "{}".to_string());
+    format!("data: {json}\n\n")
 }
 
 /// A tool call delta. Sent whole (not incrementally split across chunks) —
@@ -301,6 +361,10 @@ pub async fn handle_v1_chat_completions(
         .to_string();
     let temperature = request.temperature.unwrap_or(runtime.temperature);
     let stream = request.stream.unwrap_or(false);
+    let include_usage = request
+        .stream_options
+        .as_ref()
+        .is_some_and(|options| options.include_usage);
     let max_tokens = request.max_tokens;
     let tools = request.tools.clone().filter(|t| !t.is_empty());
 
@@ -387,6 +451,7 @@ pub async fn handle_v1_chat_completions(
             temperature,
             max_tokens,
             tools,
+            include_usage,
             provider_label,
             started_at,
         )
@@ -423,7 +488,7 @@ async fn handle_non_streaming(
     if let Some(tools) = tools {
         return match runtime
             .provider
-            .chat_with_tools(&messages, &tools, &model, temperature)
+            .chat_with_tools_capped(&messages, &tools, &model, temperature, max_tokens)
             .await
         {
             Ok(response) => {
@@ -444,11 +509,7 @@ async fn handle_non_streaming(
                     .collect();
                 let has_tool_calls = !response_tool_calls.is_empty();
 
-                #[allow(clippy::cast_possible_truncation)]
-                let completion_tokens = (response.text_or_empty().len() / 4) as u32;
-                #[allow(clippy::cast_possible_truncation)]
-                let prompt_tokens =
-                    messages.iter().map(|m| m.content.len() / 4).sum::<usize>() as u32;
+                let usage = usage_for_response(&messages, &response);
 
                 let api_response = ChatCompletionsResponse {
                     id: format!("chatcmpl-{}", Uuid::new_v4()),
@@ -464,11 +525,7 @@ async fn handle_non_streaming(
                         },
                         finish_reason: if has_tool_calls { "tool_calls" } else { "stop" },
                     }],
-                    usage: ChatCompletionsUsage {
-                        prompt_tokens,
-                        completion_tokens,
-                        total_tokens: prompt_tokens + completion_tokens,
-                    },
+                    usage,
                 };
 
                 (
@@ -562,6 +619,7 @@ fn handle_streaming(
     temperature: f64,
     max_tokens: Option<u32>,
     tools: Option<Vec<serde_json::Value>>,
+    include_usage: bool,
     provider_label: String,
     started_at: Instant,
 ) -> impl IntoResponse {
@@ -580,7 +638,7 @@ fn handle_streaming(
 
         let stream = futures_util::stream::once(async move {
             match provider
-                .chat_with_tools(&messages, &tools, &model_clone, temperature)
+                .chat_with_tools_capped(&messages, &tools, &model_clone, temperature, max_tokens)
                 .await
             {
                 Ok(response) => {
@@ -602,12 +660,13 @@ fn handle_streaming(
                         })
                         .collect();
                     let has_tool_calls = !delta_tool_calls.is_empty();
+                    let usage = include_usage.then(|| usage_for_response(&messages, &response));
 
                     let chunk = ChatCompletionsChunk {
                         id: id.clone(),
                         object: "chat.completion.chunk",
                         created,
-                        model: model_clone,
+                        model: model_clone.clone(),
                         choices: vec![ChunkChoice {
                             index: 0,
                             delta: ChunkDelta {
@@ -617,9 +676,13 @@ fn handle_streaming(
                             },
                             finish_reason: Some(if has_tool_calls { "tool_calls" } else { "stop" }),
                         }],
+                        usage: None,
                     };
                     let json = serde_json::to_string(&chunk).unwrap_or_else(|_| "{}".to_string());
                     let mut output = format!("data: {json}\n\n");
+                    if let Some(usage) = usage {
+                        output.push_str(&streaming_usage_event(&id, created, &model_clone, usage));
+                    }
                     output.push_str("data: [DONE]\n\n");
                     Ok::<_, std::io::Error>(axum::body::Bytes::from(output))
                 }
@@ -627,7 +690,9 @@ fn handle_streaming(
                     let duration = started_at.elapsed();
                     let sanitized = crate::providers::sanitize_api_error(&e.to_string());
                     record_failure(&state, &provider_label, &model_clone, duration, &sanitized);
-                    tracing::error!("/v1/chat/completions (streaming+tools) provider error: {sanitized}");
+                    tracing::error!(
+                        "/v1/chat/completions (streaming+tools) provider error: {sanitized}"
+                    );
 
                     let error_json = serde_json::json!({"error": sanitized});
                     let output = format!("data: {error_json}\n\ndata: [DONE]\n\n");
@@ -660,12 +725,24 @@ fn handle_streaming(
                 Ok(text) => {
                     let duration = started_at.elapsed();
                     record_success(&state, &provider_label, &model_clone, duration);
+                    let usage = include_usage.then(|| {
+                        let prompt_tokens = u32::try_from(
+                            messages.iter().map(|m| m.content.len() / 4).sum::<usize>(),
+                        )
+                        .unwrap_or(u32::MAX);
+                        let completion_tokens = u32::try_from(text.len() / 4).unwrap_or(u32::MAX);
+                        ChatCompletionsUsage {
+                            prompt_tokens,
+                            completion_tokens,
+                            total_tokens: prompt_tokens.saturating_add(completion_tokens),
+                        }
+                    });
 
                     let chunk = ChatCompletionsChunk {
                         id: id.clone(),
                         object: "chat.completion.chunk",
                         created,
-                        model: model_clone,
+                        model: model_clone.clone(),
                         choices: vec![ChunkChoice {
                             index: 0,
                             delta: ChunkDelta {
@@ -675,9 +752,13 @@ fn handle_streaming(
                             },
                             finish_reason: Some("stop"),
                         }],
+                        usage: None,
                     };
                     let json = serde_json::to_string(&chunk).unwrap_or_else(|_| "{}".to_string());
                     let mut output = format!("data: {json}\n\n");
+                    if let Some(usage) = usage {
+                        output.push_str(&streaming_usage_event(&id, created, &model_clone, usage));
+                    }
                     output.push_str("data: [DONE]\n\n");
                     Ok::<_, std::io::Error>(axum::body::Bytes::from(output))
                 }
@@ -756,6 +837,7 @@ fn handle_streaming(
                     },
                     finish_reason: None,
                 }],
+                usage: None,
             };
             let json = serde_json::to_string(&sse_chunk).unwrap_or_else(|_| "{}".to_string());
             Ok(axum::body::Bytes::from(format!("data: {json}\n\n")))
@@ -960,6 +1042,43 @@ mod tests {
     }
 
     #[test]
+    fn streaming_usage_request_and_exact_tool_counts() {
+        let req: ChatCompletionsRequest = serde_json::from_str(
+            r#"{
+            "messages":[{"role":"user","content":"Call add"}],
+            "stream":true,
+            "stream_options":{"include_usage":true}
+        }"#,
+        )
+        .unwrap();
+        assert!(req.stream_options.unwrap().include_usage);
+
+        let response = ChatResponse {
+            text: None,
+            tool_calls: vec![crate::providers::traits::ToolCall {
+                id: "call_1".into(),
+                name: "add".into(),
+                arguments: "{\"a\":2,\"b\":3}".into(),
+            }],
+            usage: Some(crate::providers::traits::TokenUsage {
+                input_tokens: Some(4096),
+                output_tokens: Some(37),
+                output_truncated: false,
+            }),
+            ..Default::default()
+        };
+        let usage = usage_for_response(&[ChatMessage::user("Call add")], &response);
+        let event = streaming_usage_event("chatcmpl-test", 1, "qwen3.8-unqwen:27b-256k", usage);
+        let chunk: serde_json::Value =
+            serde_json::from_str(event.trim_start_matches("data: ").trim()).unwrap();
+        assert_eq!(chunk["choices"], serde_json::json!([]));
+        assert_eq!(
+            chunk["usage"],
+            serde_json::json!({"prompt_tokens":4096,"completion_tokens":37,"total_tokens":4133})
+        );
+    }
+
+    #[test]
     fn chat_completions_request_max_tokens_defaults_to_none() {
         let json = r#"{"messages": [{"role": "user", "content": "Hello"}]}"#;
         let req: ChatCompletionsRequest = serde_json::from_str(json).unwrap();
@@ -1033,7 +1152,10 @@ mod tests {
             tool_calls: Some(response_tool_calls),
         };
         let json = serde_json::to_value(&message).unwrap();
-        assert!(json.get("content").is_none(), "empty content should be omitted, not null");
+        assert!(
+            json.get("content").is_none(),
+            "empty content should be omitted, not null"
+        );
         assert_eq!(json["tool_calls"][0]["function"]["name"], "file_read");
     }
 
@@ -1099,6 +1221,7 @@ mod tests {
                 },
                 finish_reason: None,
             }],
+            usage: None,
         };
         let json = serde_json::to_string(&chunk).unwrap();
         assert!(json.contains("chat.completion.chunk"));
@@ -1122,6 +1245,7 @@ mod tests {
                 },
                 finish_reason: None,
             }],
+            usage: None,
         };
         let json = serde_json::to_string(&chunk).unwrap();
         assert!(!json.contains("role"));

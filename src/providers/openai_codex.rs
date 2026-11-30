@@ -1089,6 +1089,7 @@ data: [DONE]
             ollama_main_gpu: None,
             ollama_num_ctx: None,
             ollama_model_routes: std::collections::HashMap::new(),
+            ollama_auto_worker_endpoints: Vec::new(),
         };
         let provider =
             OpenAiCodexProvider::new(&options, None).expect("provider should initialize");
