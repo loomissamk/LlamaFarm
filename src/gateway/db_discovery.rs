@@ -495,10 +495,7 @@ mod tests {
         assert!(reconciled[0].newly_added);
         assert_eq!(connections.len(), 1);
         assert_eq!(connections[0].driver, DbDriver::Mysql);
-        assert_eq!(
-            connections[0].uri,
-            "mysql://root@10.23.45.67:3306/mysql"
-        );
+        assert_eq!(connections[0].uri, "mysql://root@10.23.45.67:3306/mysql");
         assert!(connections[0].read_only);
     }
 

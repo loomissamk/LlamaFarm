@@ -1,6 +1,7 @@
 use crate::config::schema::{
-    DingTalkConfig, IrcConfig, LarkReceiveMode, LinqConfig, NextcloudTalkConfig, NostrConfig,
-    QQConfig, QQReceiveMode, SignalConfig, StreamMode, WhatsAppConfig, default_nostr_relays,
+    default_nostr_relays, DingTalkConfig, IrcConfig, LarkReceiveMode, LinqConfig,
+    NextcloudTalkConfig, NostrConfig, QQConfig, QQReceiveMode, SignalConfig, StreamMode,
+    WhatsAppConfig,
 };
 use crate::config::{
     AutonomyConfig, BrowserConfig, ChannelsConfig, ComposioConfig, Config, DiscordConfig,
@@ -17,7 +18,7 @@ use crate::providers::{
     is_moonshot_alias, is_qianfan_alias, is_qwen_alias, is_qwen_oauth_alias, is_zai_alias,
     is_zai_cn_alias,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use console::style;
 use dialoguer::{Confirm, Input, Select};
 use serde::{Deserialize, Serialize};
@@ -5154,7 +5155,11 @@ fn setup_channels() -> Result<ChannelsConfig> {
                         .with_prompt("  Verification Token (optional, for Webhook mode)")
                         .allow_empty(true)
                         .interact_text()?;
-                    if token.is_empty() { None } else { Some(token) }
+                    if token.is_empty() {
+                        None
+                    } else {
+                        Some(token)
+                    }
                 } else {
                     None
                 };
@@ -7249,10 +7254,9 @@ mod tests {
         };
 
         let err = run_models_refresh(&config, None, true).await.unwrap_err();
-        assert!(
-            err.to_string()
-                .contains("does not support live model discovery")
-        );
+        assert!(err
+            .to_string()
+            .contains("does not support live model discovery"));
     }
 
     // ── provider_env_var ────────────────────────────────────────

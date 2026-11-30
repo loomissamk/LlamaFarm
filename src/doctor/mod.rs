@@ -1381,12 +1381,10 @@ mod tests {
         let second = workspace_probe_path(tmp.path());
 
         assert_ne!(first, second);
-        assert!(
-            first
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(".llamafarm_doctor_probe_"))
-        );
+        assert!(first
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(".llamafarm_doctor_probe_")));
     }
 
     #[test]
@@ -1446,11 +1444,9 @@ mod tests {
 
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].severity, Severity::Ok);
-        assert!(
-            items[0]
-                .message
-                .contains("gateway-only mode does not use daemon state")
-        );
+        assert!(items[0]
+            .message
+            .contains("gateway-only mode does not use daemon state"));
     }
 
     #[test]

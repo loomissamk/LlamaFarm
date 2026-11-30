@@ -82,8 +82,8 @@ pub mod traits;
 pub mod url_validation;
 pub mod wasm_module;
 pub mod web_fetch;
-pub mod workspace_rag;
 pub mod web_search_tool;
+pub mod workspace_rag;
 
 pub use apply_patch::ApplyPatchTool;
 pub use arxiv_search::ArxivSearchTool;
@@ -149,8 +149,8 @@ pub use traits::Tool;
 pub use traits::{ToolResult, ToolSpec};
 pub use wasm_module::WasmModuleTool;
 pub use web_fetch::WebFetchTool;
-pub use workspace_rag::WorkspaceRagTool;
 pub use web_search_tool::WebSearchTool;
+pub use workspace_rag::WorkspaceRagTool;
 
 use crate::config::{Config, DelegateAgentConfig};
 use crate::memory::Memory;
@@ -447,14 +447,13 @@ pub fn all_tools_with_runtime_and_federation(
             ),
         ));
         tool_arcs.push(Arc::new(
-            GitOperationsTool::new(security.clone(), workspace_dir.to_path_buf())
-                .with_config_dir(
-                    root_config
-                        .config_path
-                        .parent()
-                        .map(std::path::PathBuf::from)
-                        .unwrap_or_else(|| workspace_dir.to_path_buf()),
-                ),
+            GitOperationsTool::new(security.clone(), workspace_dir.to_path_buf()).with_config_dir(
+                root_config
+                    .config_path
+                    .parent()
+                    .map(std::path::PathBuf::from)
+                    .unwrap_or_else(|| workspace_dir.to_path_buf()),
+            ),
         ));
         tool_arcs.push(Arc::new(docker::DockerTool::new_with_sandbox(
             security.clone(),
@@ -492,7 +491,10 @@ pub fn all_tools_with_runtime_and_federation(
         }
         tool_arcs.push(Arc::new(workspace_rag));
         tool_arcs.push(Arc::new(CodeRunTool::new(security.clone(), workspace_dir)));
-        tool_arcs.push(Arc::new(PacketCaptureTool::new(security.clone(), workspace_dir.to_path_buf())));
+        tool_arcs.push(Arc::new(PacketCaptureTool::new(
+            security.clone(),
+            workspace_dir.to_path_buf(),
+        )));
         tool_arcs.push(Arc::new(
             GitWorktreeTool::new(security.clone(), workspace_dir.to_path_buf()).with_config_dir(
                 root_config

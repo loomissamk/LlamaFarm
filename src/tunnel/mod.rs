@@ -12,7 +12,7 @@ pub use none::NoneTunnel;
 pub use tailscale::TailscaleTunnel;
 
 use crate::config::schema::{TailscaleTunnelConfig, TunnelConfig};
-use anyhow::{Result, bail};
+use anyhow::{bail, Result};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 

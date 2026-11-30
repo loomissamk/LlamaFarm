@@ -259,10 +259,7 @@ fn inject_workspace_file(
             };
             prompt.push_str(truncated);
             if truncated.len() < trimmed.len() {
-                let _ = writeln!(
-                    prompt,
-                    "\n\n[... truncated at {max_chars} chars]\n"
-                );
+                let _ = writeln!(prompt, "\n\n[... truncated at {max_chars} chars]\n");
             } else {
                 prompt.push_str("\n\n");
             }

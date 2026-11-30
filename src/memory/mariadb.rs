@@ -3,7 +3,7 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use chrono::Utc;
 use mysql::prelude::Queryable;
-use mysql::{Opts, OptsBuilder, Pool, SslOpts, params};
+use mysql::{params, Opts, OptsBuilder, Pool, SslOpts};
 use std::time::Duration;
 use uuid::Uuid;
 

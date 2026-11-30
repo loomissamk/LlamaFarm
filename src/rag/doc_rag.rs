@@ -92,10 +92,7 @@ fn tokenize(text: &str) -> Vec<String> {
 }
 
 /// Jaccard similarity between two token sets (|∩| / |∪|), for MMR diversity.
-fn jaccard(
-    a: &std::collections::HashSet<String>,
-    b: &std::collections::HashSet<String>,
-) -> f32 {
+fn jaccard(a: &std::collections::HashSet<String>, b: &std::collections::HashSet<String>) -> f32 {
     if a.is_empty() && b.is_empty() {
         return 0.0;
     }
@@ -220,7 +217,11 @@ impl DocRag {
             });
         }
         self.rebuild_idf();
-        debug!("doc_rag: ingested '{}' → {} total chunks", source, self.chunks.len());
+        debug!(
+            "doc_rag: ingested '{}' → {} total chunks",
+            source,
+            self.chunks.len()
+        );
     }
 
     /// Ingest a file from disk. Reads text content and delegates to `ingest_text`.
@@ -238,11 +239,7 @@ impl DocRag {
     ///
     /// Skips hidden directories, `target/`, `node_modules/`, `.git/`, and
     /// non-UTF-8 files.
-    pub fn ingest_directory(
-        &mut self,
-        dir: &Path,
-        max_files: usize,
-    ) -> anyhow::Result<usize> {
+    pub fn ingest_directory(&mut self, dir: &Path, max_files: usize) -> anyhow::Result<usize> {
         let mut count = 0;
         self.ingest_directory_inner(dir, &mut count, max_files)?;
         if count > 0 {
@@ -262,8 +259,15 @@ impl DocRag {
         }
 
         let skip_dirs = [
-            "target", "node_modules", ".git", ".svn", "__pycache__",
-            "dist", "build", ".next", ".cargo",
+            "target",
+            "node_modules",
+            ".git",
+            ".svn",
+            "__pycache__",
+            "dist",
+            "build",
+            ".next",
+            ".cargo",
         ];
 
         let entries = match std::fs::read_dir(dir) {
@@ -274,20 +278,14 @@ impl DocRag {
             }
         };
 
-        let mut paths: Vec<PathBuf> = entries
-            .flatten()
-            .map(|e| e.path())
-            .collect();
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
         paths.sort();
 
         for path in paths {
             if *count >= max_files {
                 break;
             }
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("");
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
 
             if name.starts_with('.') {
                 continue;
@@ -510,7 +508,11 @@ impl DocRag {
     /// same content. `lambda` in [0,1]: 1.0 = relevance only (no-op), lower =
     /// more diversity. Similarity is token-set Jaccard between chunk contents.
     /// Deterministic and model-free.
-    pub fn rerank_mmr(results: Vec<RetrievalResult>, lambda: f32, top_k: usize) -> Vec<RetrievalResult> {
+    pub fn rerank_mmr(
+        results: Vec<RetrievalResult>,
+        lambda: f32,
+        top_k: usize,
+    ) -> Vec<RetrievalResult> {
         if results.len() <= 1 {
             return results;
         }
@@ -595,13 +597,45 @@ impl DocRag {
 /// Return `true` if the file is likely UTF-8 text worth indexing.
 fn is_text_file(path: &Path) -> bool {
     let text_extensions = [
-        "md", "txt", "rst", "log", "conf", "cfg", "ini", "env",
-        "toml", "yaml", "yml", "json", "jsonl",
-        "rs", "py", "js", "ts", "jsx", "tsx", "go", "java", "c", "cpp", "h",
-        "sh", "bash", "zsh", "fish",
-        "html", "css", "sql", "graphql",
-        "Makefile", "Dockerfile",
-        "AGENTS", "README", "LICENSE", "CHANGELOG", "ARCHITECTURE",
+        "md",
+        "txt",
+        "rst",
+        "log",
+        "conf",
+        "cfg",
+        "ini",
+        "env",
+        "toml",
+        "yaml",
+        "yml",
+        "json",
+        "jsonl",
+        "rs",
+        "py",
+        "js",
+        "ts",
+        "jsx",
+        "tsx",
+        "go",
+        "java",
+        "c",
+        "cpp",
+        "h",
+        "sh",
+        "bash",
+        "zsh",
+        "fish",
+        "html",
+        "css",
+        "sql",
+        "graphql",
+        "Makefile",
+        "Dockerfile",
+        "AGENTS",
+        "README",
+        "LICENSE",
+        "CHANGELOG",
+        "ARCHITECTURE",
     ];
 
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
@@ -691,7 +725,10 @@ mod tests {
     #[test]
     fn hybrid_retrieval_without_embeddings_falls_back_to_bm25() {
         let mut rag = DocRag::new();
-        rag.ingest_text("readme.md", "# Setup\n\nInstall with cargo. Run `cargo build`.");
+        rag.ingest_text(
+            "readme.md",
+            "# Setup\n\nInstall with cargo. Run `cargo build`.",
+        );
 
         let results = rag.retrieve_hybrid("cargo build", None, 3);
         assert!(!results.is_empty());
@@ -700,10 +737,7 @@ mod tests {
     #[test]
     fn vector_retrieval_with_embeddings() {
         let mut rag = DocRag::new();
-        rag.ingest_text(
-            "src/main.rs",
-            "fn main() { println!(\"Hello, world!\"); }",
-        );
+        rag.ingest_text("src/main.rs", "fn main() { println!(\"Hello, world!\"); }");
 
         // Plant a fake embedding
         let chunk_id = rag.chunks[0].id.clone();

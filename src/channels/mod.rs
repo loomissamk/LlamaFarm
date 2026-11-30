@@ -70,14 +70,14 @@ pub use whatsapp::WhatsAppChannel;
 pub use whatsapp_web::WhatsAppWebChannel;
 
 use crate::agent::loop_::{
-    NonCliApprovalContext, build_shell_policy_instructions, build_tool_instructions_from_specs,
-    run_tool_call_loop_with_non_cli_approval_context, scrub_credentials,
+    build_shell_policy_instructions, build_tool_instructions_from_specs,
+    run_tool_call_loop_with_non_cli_approval_context, scrub_credentials, NonCliApprovalContext,
 };
 use crate::approval::{ApprovalManager, ApprovalResponse, PendingApprovalError};
 use crate::config::{Config, NonCliNaturalLanguageApprovalMode};
 use crate::identity;
 use crate::memory::{self, Memory};
-use crate::observability::{self, Observer, runtime_trace};
+use crate::observability::{self, runtime_trace, Observer};
 use crate::providers::{self, ChatMessage, Provider};
 use crate::runtime;
 use crate::security::SecurityPolicy;
@@ -6958,16 +6958,12 @@ BTC is currently around $65,000 based on latest tool output."#
         assert!(sent[0].contains("Approved supervised execution for `mock_price`"));
         assert!(sent[0].contains("including after restart"));
 
-        assert!(
-            runtime_ctx
-                .approval_manager
-                .is_non_cli_session_granted("mock_price")
-        );
-        assert!(
-            runtime_ctx
-                .approval_manager
-                .is_non_cli_session_granted("mock_price")
-        );
+        assert!(runtime_ctx
+            .approval_manager
+            .is_non_cli_session_granted("mock_price"));
+        assert!(runtime_ctx
+            .approval_manager
+            .is_non_cli_session_granted("mock_price"));
         assert!(!runtime_ctx.approval_manager.needs_approval("mock_price"));
         assert_eq!(provider_impl.call_count.load(Ordering::SeqCst), 0);
 
@@ -7091,11 +7087,9 @@ BTC is currently around $65,000 based on latest tool output."#
         assert_eq!(sent.len(), 1);
         assert!(sent[0].contains("Approval-management command denied"));
         assert!(sent[0].contains("Allowed approvers: alice"));
-        assert!(
-            !runtime_ctx
-                .approval_manager
-                .is_non_cli_session_granted("mock_price")
-        );
+        assert!(!runtime_ctx
+            .approval_manager
+            .is_non_cli_session_granted("mock_price"));
         assert!(runtime_ctx.approval_manager.needs_approval("mock_price"));
         assert_eq!(provider_impl.call_count.load(Ordering::SeqCst), 0);
 
@@ -7198,11 +7192,9 @@ BTC is currently around $65,000 based on latest tool output."#
         assert_eq!(sent.len(), 1);
         assert!(sent[0].contains("Persistent approval removed for `mock_price`: yes."));
         assert!(sent[0].contains("Runtime session grant removed: yes"));
-        assert!(
-            !runtime_ctx
-                .approval_manager
-                .is_non_cli_session_granted("mock_price")
-        );
+        assert!(!runtime_ctx
+            .approval_manager
+            .is_non_cli_session_granted("mock_price"));
         assert!(runtime_ctx.approval_manager.needs_approval("mock_price"));
         assert_eq!(provider_impl.call_count.load(Ordering::SeqCst), 0);
 
@@ -7435,31 +7427,25 @@ BTC is currently around $65,000 based on latest tool output."#
         let sent = channel_impl.sent_messages.lock().await;
         assert_eq!(sent.len(), 2);
         assert!(sent[1].contains("Approved supervised execution for `mock_price` from request"));
-        assert!(
-            runtime_ctx
-                .approval_manager
-                .is_non_cli_session_granted("mock_price")
-        );
+        assert!(runtime_ctx
+            .approval_manager
+            .is_non_cli_session_granted("mock_price"));
         assert!(!runtime_ctx.approval_manager.needs_approval("mock_price"));
-        assert!(
-            runtime_ctx
-                .approval_manager
-                .list_non_cli_pending_requests(Some("alice"), Some("telegram"), Some("chat-1"))
-                .is_empty()
-        );
+        assert!(runtime_ctx
+            .approval_manager
+            .list_non_cli_pending_requests(Some("alice"), Some("telegram"), Some("chat-1"))
+            .is_empty());
         assert_eq!(provider_impl.call_count.load(Ordering::SeqCst), 0);
 
         let saved_raw = tokio::fs::read_to_string(&config_path)
             .await
             .expect("read persisted config");
         let saved: Config = toml::from_str(&saved_raw).expect("parse persisted config");
-        assert!(
-            saved
-                .autonomy
-                .auto_approve
-                .iter()
-                .any(|tool| tool == "mock_price")
-        );
+        assert!(saved
+            .autonomy
+            .auto_approve
+            .iter()
+            .any(|tool| tool == "mock_price"));
     }
 
     #[tokio::test]
@@ -7694,31 +7680,25 @@ BTC is currently around $65,000 based on latest tool output."#
         assert_eq!(sent.len(), 1);
         assert!(sent[0].contains("Approved supervised execution for `mock_price`."));
         assert!(sent[0].contains("Runtime pending requests cleared: 0."));
-        assert!(
-            runtime_ctx
-                .approval_manager
-                .is_non_cli_session_granted("mock_price")
-        );
+        assert!(runtime_ctx
+            .approval_manager
+            .is_non_cli_session_granted("mock_price"));
         assert!(!runtime_ctx.approval_manager.needs_approval("mock_price"));
-        assert!(
-            runtime_ctx
-                .approval_manager
-                .list_non_cli_pending_requests(Some("alice"), Some("telegram"), Some("chat-1"))
-                .is_empty()
-        );
+        assert!(runtime_ctx
+            .approval_manager
+            .list_non_cli_pending_requests(Some("alice"), Some("telegram"), Some("chat-1"))
+            .is_empty());
         assert_eq!(provider_impl.call_count.load(Ordering::SeqCst), 0);
 
         let saved_raw = tokio::fs::read_to_string(&config_path)
             .await
             .expect("read persisted config");
         let saved: Config = toml::from_str(&saved_raw).expect("parse persisted config");
-        assert!(
-            saved
-                .autonomy
-                .auto_approve
-                .iter()
-                .any(|tool| tool == "mock_price")
-        );
+        assert!(saved
+            .autonomy
+            .auto_approve
+            .iter()
+            .any(|tool| tool == "mock_price"));
     }
 
     #[tokio::test]
@@ -7819,11 +7799,9 @@ BTC is currently around $65,000 based on latest tool output."#
             "unexpected response: {}",
             sent[0]
         );
-        assert!(
-            !runtime_ctx
-                .approval_manager
-                .is_non_cli_session_granted("mock_price")
-        );
+        assert!(!runtime_ctx
+            .approval_manager
+            .is_non_cli_session_granted("mock_price"));
         assert!(runtime_ctx.approval_manager.needs_approval("mock_price"));
         assert_eq!(provider_impl.call_count.load(Ordering::SeqCst), 0);
     }
@@ -7919,11 +7897,9 @@ BTC is currently around $65,000 based on latest tool output."#
                 sent[0]
             );
         }
-        assert!(
-            !runtime_ctx
-                .approval_manager
-                .is_non_cli_session_granted("mock_price")
-        );
+        assert!(!runtime_ctx
+            .approval_manager
+            .is_non_cli_session_granted("mock_price"));
         assert!(runtime_ctx.approval_manager.needs_approval("mock_price"));
 
         process_channel_message(
@@ -7944,11 +7920,9 @@ BTC is currently around $65,000 based on latest tool output."#
         let sent = channel_impl.sent_messages.lock().await;
         assert_eq!(sent.len(), 2);
         assert!(sent[1].contains("Approved supervised execution for `mock_price`."));
-        assert!(
-            runtime_ctx
-                .approval_manager
-                .is_non_cli_session_granted("mock_price")
-        );
+        assert!(runtime_ctx
+            .approval_manager
+            .is_non_cli_session_granted("mock_price"));
         assert!(!runtime_ctx.approval_manager.needs_approval("mock_price"));
         assert_eq!(provider_impl.call_count.load(Ordering::SeqCst), 0);
 
@@ -7956,13 +7930,11 @@ BTC is currently around $65,000 based on latest tool output."#
             .await
             .expect("read persisted config");
         let saved: Config = toml::from_str(&saved_raw).expect("parse persisted config");
-        assert!(
-            saved
-                .autonomy
-                .auto_approve
-                .iter()
-                .any(|tool| tool == "mock_price")
-        );
+        assert!(saved
+            .autonomy
+            .auto_approve
+            .iter()
+            .any(|tool| tool == "mock_price"));
     }
 
     #[tokio::test]
@@ -8948,16 +8920,12 @@ BTC is currently around $65,000 based on latest tool output."#
             .unwrap_or_else(|e| e.into_inner());
         assert_eq!(calls.len(), 2);
         let second_call = &calls[1];
-        assert!(
-            second_call
-                .iter()
-                .any(|(role, content)| { role == "user" && content.contains("forwarded content") })
-        );
-        assert!(
-            second_call
-                .iter()
-                .any(|(role, content)| { role == "user" && content.contains("summarize this") })
-        );
+        assert!(second_call
+            .iter()
+            .any(|(role, content)| { role == "user" && content.contains("forwarded content") }));
+        assert!(second_call
+            .iter()
+            .any(|(role, content)| { role == "user" && content.contains("summarize this") }));
         assert!(
             !second_call.iter().any(|(role, _)| role == "assistant"),
             "cancelled turn should not persist an assistant response"
@@ -8977,8 +8945,7 @@ BTC is currently around $65,000 based on latest tool output."#
         let runtime_ctx = channel_dispatch_test_context(channel, provider);
         let (tx, rx) = tokio::sync::mpsc::channel(4);
 
-        let dispatch =
-            tokio::spawn(run_message_dispatch_loop(rx, runtime_ctx, 1));
+        let dispatch = tokio::spawn(run_message_dispatch_loop(rx, runtime_ctx, 1));
         tx.send(channel_dispatch_test_message(
             "msg-1",
             "alice",
@@ -9022,8 +8989,7 @@ BTC is currently around $65,000 based on latest tool output."#
         let runtime_ctx = channel_dispatch_test_context(channel, provider);
         let (tx, rx) = tokio::sync::mpsc::channel(8);
 
-        let dispatch =
-            tokio::spawn(run_message_dispatch_loop(rx, runtime_ctx, 1));
+        let dispatch = tokio::spawn(run_message_dispatch_loop(rx, runtime_ctx, 1));
         tx.send(channel_dispatch_test_message(
             "msg-1",
             "alice",
@@ -9058,16 +9024,12 @@ BTC is currently around $65,000 based on latest tool output."#
 
         assert_eq!(provider_impl.calls.load(Ordering::SeqCst), 2);
         let sent_messages = channel_impl.sent_messages.lock().await;
-        assert!(
-            sent_messages
-                .iter()
-                .any(|message| message == "room-1:Stopping the active run.")
-        );
-        assert!(
-            sent_messages
-                .iter()
-                .any(|message| message.contains("response-2"))
-        );
+        assert!(sent_messages
+            .iter()
+            .any(|message| message == "room-1:Stopping the active run."));
+        assert!(sent_messages
+            .iter()
+            .any(|message| message.contains("response-2")));
     }
 
     #[tokio::test]
@@ -9569,11 +9531,8 @@ BTC is currently around $65,000 based on latest tool output."#
         assert!(prompt.contains("<description>Review code for bugs</description>"));
         assert!(prompt.contains("SKILL.md</location>"));
         assert!(prompt.contains("<instructions>"));
-        assert!(
-            prompt.contains(
-                "<instruction>Always run cargo test before final response.</instruction>"
-            )
-        );
+        assert!(prompt
+            .contains("<instruction>Always run cargo test before final response.</instruction>"));
         assert!(prompt.contains("<tools>"));
         assert!(prompt.contains("<name>lint</name>"));
         assert!(prompt.contains("<kind>shell</kind>"));
@@ -9616,11 +9575,8 @@ BTC is currently around $65,000 based on latest tool output."#
         assert!(prompt.contains("<location>skills/code-review/SKILL.md</location>"));
         assert!(prompt.contains("loaded on demand"));
         assert!(!prompt.contains("<instructions>"));
-        assert!(
-            !prompt.contains(
-                "<instruction>Always run cargo test before final response.</instruction>"
-            )
-        );
+        assert!(!prompt
+            .contains("<instruction>Always run cargo test before final response.</instruction>"));
         assert!(!prompt.contains("<tools>"));
     }
 
@@ -10456,16 +10412,12 @@ BTC is currently around $65,000 based on latest tool output."#;
 
         let channels = collect_configured_channels(&config, "test");
 
-        assert!(
-            channels
-                .iter()
-                .any(|entry| entry.display_name == "Mattermost")
-        );
-        assert!(
-            channels
-                .iter()
-                .any(|entry| entry.channel.name() == "mattermost")
-        );
+        assert!(channels
+            .iter()
+            .any(|entry| entry.display_name == "Mattermost"));
+        assert!(channels
+            .iter()
+            .any(|entry| entry.channel.name() == "mattermost"));
     }
 
     #[test]
@@ -10476,11 +10428,9 @@ BTC is currently around $65,000 based on latest tool output."#;
         let channels = collect_configured_channels(&config, "test");
 
         assert!(channels.iter().any(|entry| entry.display_name == "Bridge"));
-        assert!(
-            channels
-                .iter()
-                .any(|entry| entry.channel.name() == "bridge")
-        );
+        assert!(channels
+            .iter()
+            .any(|entry| entry.channel.name() == "bridge"));
     }
 
     struct AlwaysFailChannel {
@@ -10552,12 +10502,10 @@ BTC is currently around $65,000 based on latest tool output."#;
         let component = &snapshot["components"]["channel:test-supervised-fail"];
         assert_eq!(component["status"], "error");
         assert!(component["restart_count"].as_u64().unwrap_or(0) >= 1);
-        assert!(
-            component["last_error"]
-                .as_str()
-                .unwrap_or("")
-                .contains("listen boom")
-        );
+        assert!(component["last_error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("listen boom"));
         assert!(calls.load(Ordering::SeqCst) >= 1);
     }
 
@@ -10581,19 +10529,19 @@ BTC is currently around $65,000 based on latest tool output."#;
         );
 
         tokio::time::sleep(Duration::from_millis(35)).await;
-        let first_last_ok =
-            crate::health::snapshot_json()["components"][&component_name]["last_ok"]
-                .as_str()
-                .unwrap_or("")
-                .to_string();
+        let first_last_ok = crate::health::snapshot_json()["components"][&component_name]
+            ["last_ok"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
         assert!(!first_last_ok.is_empty());
 
         tokio::time::sleep(Duration::from_millis(70)).await;
-        let second_last_ok =
-            crate::health::snapshot_json()["components"][&component_name]["last_ok"]
-                .as_str()
-                .unwrap_or("")
-                .to_string();
+        let second_last_ok = crate::health::snapshot_json()["components"][&component_name]
+            ["last_ok"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
         let first = chrono::DateTime::parse_from_rfc3339(&first_last_ok)
             .expect("last_ok should be valid RFC3339");
         let second = chrono::DateTime::parse_from_rfc3339(&second_last_ok)

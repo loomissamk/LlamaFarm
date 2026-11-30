@@ -386,8 +386,7 @@ impl<'a> AutonomousLoop<'a> {
                 // unlimited, so preserve its complete evidence chain and let
                 // the provider's normal context-pressure handling decide if
                 // compaction is actually required.
-                if let Some(max_history) =
-                    retry_history_compaction_limit(self.max_tool_iterations)
+                if let Some(max_history) = retry_history_compaction_limit(self.max_tool_iterations)
                 {
                     // Extract the first user message as the focus hint (owned
                     // so the borrow ends before the mutable compact call).

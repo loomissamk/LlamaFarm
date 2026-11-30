@@ -15,13 +15,13 @@ use std::time::Duration;
 use uuid::Uuid;
 
 #[cfg(unix)]
+use crate::tools::process_group::{self, ProcessGroupGuard};
+#[cfg(unix)]
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
 #[cfg(unix)]
 use std::process::Stdio;
 #[cfg(unix)]
 use std::sync::Arc;
-#[cfg(unix)]
-use crate::tools::process_group::{self, ProcessGroupGuard};
 #[cfg(unix)]
 use tokio::fs::{self, OpenOptions};
 #[cfg(unix)]
@@ -1286,13 +1286,8 @@ mod tests {
         });
         let request_socket = socket_path.clone();
         let client = tokio::spawn(async move {
-            send_request_with_timeouts(
-                &request_socket,
-                &request,
-                Duration::from_secs(2),
-                None,
-            )
-            .await
+            send_request_with_timeouts(&request_socket, &request, Duration::from_secs(2), None)
+                .await
         });
         timeout(Duration::from_secs(2), async {
             while !temp.path().join("started").exists() {

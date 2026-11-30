@@ -1,12 +1,12 @@
 use crate::config::Config;
 use crate::cron::{
-    CronJob, CronJobPatch, CronRun, DeliveryConfig, JobType, Schedule, SessionTarget,
-    next_run_for_schedule, schedule_cron_expression, validate_schedule,
+    next_run_for_schedule, schedule_cron_expression, validate_schedule, CronJob, CronJobPatch,
+    CronRun, DeliveryConfig, JobType, Schedule, SessionTarget,
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use rusqlite::types::{FromSqlResult, ValueRef};
-use rusqlite::{Connection, params};
+use rusqlite::{params, Connection};
 use uuid::Uuid;
 
 const MAX_CRON_OUTPUT_BYTES: usize = 16 * 1024;
@@ -166,8 +166,7 @@ pub fn due_jobs(config: &Config, now: DateTime<Utc>) -> Result<Vec<CronJob>> {
     let lim = if config.scheduler.max_tasks == 0 {
         -1
     } else {
-        i64::try_from(config.scheduler.max_tasks)
-            .context("Scheduler max_tasks overflows i64")?
+        i64::try_from(config.scheduler.max_tasks).context("Scheduler max_tasks overflows i64")?
     };
     with_connection(config, |conn| {
         let mut stmt = conn.prepare(
@@ -696,12 +695,7 @@ mod tests {
         config.scheduler.max_tasks = 0;
 
         for index in 0..70 {
-            let _ = add_job(
-                &config,
-                "* * * * *",
-                &format!("echo unlimited-due-{index}"),
-            )
-            .unwrap();
+            let _ = add_job(&config, "* * * * *", &format!("echo unlimited-due-{index}")).unwrap();
         }
 
         let far_future = Utc::now() + ChronoDuration::days(365);

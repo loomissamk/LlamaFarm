@@ -1409,7 +1409,11 @@ fn attached_short_option_value(token: &str) -> Option<&str> {
         return None;
     }
     let value = body[1..].trim_start_matches('=').trim();
-    if value.is_empty() { None } else { Some(value) }
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
 }
 
 fn redirection_target(token: &str) -> Option<&str> {
@@ -2342,7 +2346,10 @@ impl SecurityPolicy {
             "rm" | "trash" => self.is_safe_delete_command(args),
             // find can execute arbitrary commands or delete recursively.
             "find" => !args.iter().any(|arg| {
-                matches!(arg.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir" | "-delete")
+                matches!(
+                    arg.as_str(),
+                    "-exec" | "-execdir" | "-ok" | "-okdir" | "-delete"
+                )
             }),
             // git config/alias values and -c overrides can execute commands
             // (core.editor, core.pager, aliases starting with `!`).
@@ -2781,10 +2788,9 @@ mod tests {
     #[test]
     fn enforce_tool_operation_read_allowed_in_readonly_mode() {
         let p = readonly_policy();
-        assert!(
-            p.enforce_tool_operation(ToolOperation::Read, "memory_recall")
-                .is_ok()
-        );
+        assert!(p
+            .enforce_tool_operation(ToolOperation::Read, "memory_recall")
+            .is_ok());
     }
 
     #[test]
@@ -2911,7 +2917,13 @@ mod tests {
         assert!(p.is_command_allowed("cat file.txt | wc -l"));
         // Second command not in a custom allowlist — blocked
         let restricted = SecurityPolicy {
-            allowed_commands: vec!["ls".into(), "echo".into(), "grep".into(), "cat".into(), "wc".into()],
+            allowed_commands: vec![
+                "ls".into(),
+                "echo".into(),
+                "grep".into(),
+                "cat".into(),
+                "wc".into(),
+            ],
             ..SecurityPolicy::default()
         };
         assert!(restricted.is_command_allowed("ls | grep foo"));
@@ -3606,10 +3618,9 @@ Inst fwupd [1.9.0] (1.9.1 Ubuntu:24.04/noble [amd64])\n";
         };
 
         assert!(p.validate_command_execution("python3>&1 -V", false).is_ok());
-        assert!(
-            p.validate_command_execution("python3>/dev/null -V", false)
-                .is_ok()
-        );
+        assert!(p
+            .validate_command_execution("python3>/dev/null -V", false)
+            .is_ok());
     }
 
     #[test]
@@ -3620,14 +3631,12 @@ Inst fwupd [1.9.0] (1.9.1 Ubuntu:24.04/noble [amd64])\n";
             ..default_policy()
         };
 
-        assert!(
-            p.validate_command_execution("echo hello 2>&1", false)
-                .is_ok()
-        );
-        assert!(
-            p.validate_command_execution("echo hello 2>/dev/null", false)
-                .is_ok()
-        );
+        assert!(p
+            .validate_command_execution("echo hello 2>&1", false)
+            .is_ok());
+        assert!(p
+            .validate_command_execution("echo hello 2>/dev/null", false)
+            .is_ok());
     }
 
     #[test]
@@ -3637,14 +3646,12 @@ Inst fwupd [1.9.0] (1.9.1 Ubuntu:24.04/noble [amd64])\n";
             ..default_policy()
         };
 
-        assert!(
-            p.validate_command_execution("echo hello > out.txt", false)
-                .is_err()
-        );
-        assert!(
-            p.validate_command_execution("cat </etc/passwd", false)
-                .is_err()
-        );
+        assert!(p
+            .validate_command_execution("echo hello > out.txt", false)
+            .is_err());
+        assert!(p
+            .validate_command_execution("cat </etc/passwd", false)
+            .is_err());
     }
 
     #[test]
@@ -3665,10 +3672,9 @@ Inst fwupd [1.9.0] (1.9.1 Ubuntu:24.04/noble [amd64])\n";
             ..default_policy()
         };
 
-        assert!(
-            p.validate_command_execution("echo hello > out.txt", false)
-                .is_ok()
-        );
+        assert!(p
+            .validate_command_execution("echo hello > out.txt", false)
+            .is_ok());
     }
 
     #[test]
@@ -3678,13 +3684,12 @@ Inst fwupd [1.9.0] (1.9.1 Ubuntu:24.04/noble [amd64])\n";
             ..default_policy()
         };
 
-        assert!(
-            p.validate_command_execution(
+        assert!(p
+            .validate_command_execution(
                 "cat > smoke_js/add_two.mjs << 'EOF'\nconsole.log(2 + 3);\nEOF",
                 false
             )
-            .is_ok()
-        );
+            .is_ok());
     }
 
     #[test]
@@ -3695,14 +3700,12 @@ Inst fwupd [1.9.0] (1.9.1 Ubuntu:24.04/noble [amd64])\n";
             ..default_policy()
         };
 
-        assert!(
-            p.validate_command_execution("grep nope missing.txt >/dev/null 2>&1", false)
-                .is_ok()
-        );
-        assert!(
-            p.validate_command_execution("cat </dev/null", false)
-                .is_ok()
-        );
+        assert!(p
+            .validate_command_execution("grep nope missing.txt >/dev/null 2>&1", false)
+            .is_ok());
+        assert!(p
+            .validate_command_execution("cat </dev/null", false)
+            .is_ok());
     }
 
     #[test]
@@ -3731,10 +3734,9 @@ Inst fwupd [1.9.0] (1.9.1 Ubuntu:24.04/noble [amd64])\n";
         };
 
         assert!(p.is_command_allowed("echo preparing && ./check.sh"));
-        assert!(
-            p.validate_command_execution("echo preparing && ./check.sh", false)
-                .is_ok()
-        );
+        assert!(p
+            .validate_command_execution("echo preparing && ./check.sh", false)
+            .is_ok());
     }
 
     #[test]

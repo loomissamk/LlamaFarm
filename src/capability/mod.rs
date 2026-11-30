@@ -204,14 +204,8 @@ impl CapabilityRegistry {
                     .map_or(true, |cap| cap.meets_requirements(hint))
             })
             .max_by(|&&a, &&b| {
-                let sa = guard
-                    .models
-                    .get(a)
-                    .map_or(0.5, |c| c.score_for_hint(hint));
-                let sb = guard
-                    .models
-                    .get(b)
-                    .map_or(0.5, |c| c.score_for_hint(hint));
+                let sa = guard.models.get(a).map_or(0.5, |c| c.score_for_hint(hint));
+                let sb = guard.models.get(b).map_or(0.5, |c| c.score_for_hint(hint));
                 sa.partial_cmp(&sb).unwrap_or(std::cmp::Ordering::Equal)
             })
             .copied()
@@ -441,15 +435,7 @@ mod tests {
     #[test]
     fn update_scores_preserves_metadata() {
         let reg = CapabilityRegistry::new();
-        reg.update_metadata(
-            "qwen3.5:9b",
-            32768,
-            "9.0B",
-            "Q4_K_M",
-            "qwen2",
-            false,
-            true,
-        );
+        reg.update_metadata("qwen3.5:9b", 32768, "9.0B", "Q4_K_M", "qwen2", false, true);
         reg.update_scores(
             "qwen3.5:9b",
             Some(0.88),

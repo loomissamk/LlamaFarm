@@ -102,9 +102,8 @@ impl Tool for RagLookupTool {
             results = self.rag.retrieve_bm25("runtime", 3);
         }
         if results.is_empty() {
-            *self.state.last_context.lock().unwrap() = format!(
-                "NO_HITS query={query:?} args={args}",
-            );
+            *self.state.last_context.lock().unwrap() =
+                format!("NO_HITS query={query:?} args={args}",);
             return Ok(ToolResult {
                 success: false,
                 output: String::new(),
@@ -258,7 +257,10 @@ async fn autonomous_vertical_slice_writes_run_trace_after_rag_tool_chain() {
         .run(&mut history)
         .await
         .expect("autonomous loop should succeed");
-    assert!(outcome.is_success(), "expected successful completion, got {outcome:?}");
+    assert!(
+        outcome.is_success(),
+        "expected successful completion, got {outcome:?}"
+    );
 
     let history_dump = history
         .iter()
@@ -286,7 +288,10 @@ async fn autonomous_vertical_slice_writes_run_trace_after_rag_tool_chain() {
 
     let replay = runtime_trace::format_run_trace(&trace_path)
         .expect("trace replay formatting should succeed");
-    assert!(replay.contains("run_start"), "trace replay should include run_start");
+    assert!(
+        replay.contains("run_start"),
+        "trace replay should include run_start"
+    );
     assert!(
         replay.contains("run_summary"),
         "trace replay should include run_summary"

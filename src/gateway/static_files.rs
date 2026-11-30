@@ -3,7 +3,7 @@
 //! Uses `rust-embed` to bundle the `web/dist/` directory into the binary at compile time.
 
 use axum::{
-    http::{StatusCode, Uri, header},
+    http::{header, StatusCode, Uri},
     response::IntoResponse,
 };
 use rust_embed::Embed;

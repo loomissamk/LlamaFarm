@@ -9,8 +9,6 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
-use serde_json::json;
-use std::sync::{Arc, Mutex};
 use llamafarm::agent::agent::Agent;
 use llamafarm::agent::dispatcher::{NativeToolDispatcher, XmlToolDispatcher};
 use llamafarm::agent::memory_loader::MemoryLoader;
@@ -23,6 +21,8 @@ use llamafarm::providers::{
     ChatRequest, ChatResponse, ConversationMessage, Provider, ProviderRuntimeOptions, ToolCall,
 };
 use llamafarm::tools::{Tool, ToolResult};
+use serde_json::json;
+use std::sync::{Arc, Mutex};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Mock infrastructure
@@ -726,12 +726,12 @@ async fn e2e_live_openai_codex_multi_turn() {
 #[tokio::test]
 #[ignore = "requires live provider API key"]
 async fn e2e_live_research_phase() {
-    use std::sync::Arc;
     use llamafarm::agent::research::{run_research_phase, should_trigger};
     use llamafarm::config::{ResearchPhaseConfig, ResearchTrigger};
     use llamafarm::observability::NoopObserver;
     use llamafarm::providers::openai_codex::OpenAiCodexProvider;
     use llamafarm::tools::{Tool, ToolResult};
+    use std::sync::Arc;
 
     // ── Test should_trigger ──
     let config = ResearchPhaseConfig {

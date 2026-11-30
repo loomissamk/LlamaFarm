@@ -162,7 +162,9 @@ pub async fn poll_once(device_code: &str, config_dir: &Path) -> Result<PollOutco
 
     // Resolve the account so the UI can show who is connected. A failure here
     // must not lose a valid token, so it degrades to "unknown".
-    let login = fetch_login(&client, &token).await.unwrap_or_else(|| "unknown".into());
+    let login = fetch_login(&client, &token)
+        .await
+        .unwrap_or_else(|| "unknown".into());
 
     let connection = GithubConnection {
         login,
@@ -222,7 +224,9 @@ pub fn connection_status(config_dir: &Path) -> Option<GithubConnection> {
 /// Broker the token to git operations only. Not exposed over the API.
 pub fn brokered_token(config_dir: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(token_path(config_dir)).ok()?;
-    serde_json::from_str::<StoredToken>(&raw).ok().map(|s| s.token)
+    serde_json::from_str::<StoredToken>(&raw)
+        .ok()
+        .map(|s| s.token)
 }
 
 /// Disconnect: remove the stored credential.

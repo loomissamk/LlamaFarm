@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use reqwest::multipart::{Form, Part};
 
 use crate::config::TranscriptionConfig;

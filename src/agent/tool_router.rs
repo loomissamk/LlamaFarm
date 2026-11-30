@@ -67,7 +67,14 @@ const TOOL_DEPENDENCIES: &[(&str, &[&str])] = &[
 const ALIAS_GROUPS: &[&[&str]] = &[
     &["repo", "repository", "git", "github", "commit", "branch"],
     &[
-        "database", "db", "sql", "sqlite", "postgres", "postgresql", "mongo", "mongodb",
+        "database",
+        "db",
+        "sql",
+        "sqlite",
+        "postgres",
+        "postgresql",
+        "mongo",
+        "mongodb",
         "redis",
     ],
     &["container", "docker", "podman", "compose"],
@@ -80,7 +87,14 @@ const ALIAS_GROUPS: &[&[&str]] = &[
         "self-deploy",
     ],
     &["internet", "web", "online", "news", "search", "browse"],
-    &["paper", "papers", "publication", "publications", "arxiv", "research"],
+    &[
+        "paper",
+        "papers",
+        "publication",
+        "publications",
+        "arxiv",
+        "research",
+    ],
     &["notify", "notification", "alert", "pushover", "message"],
     &[
         "schedule",
@@ -92,7 +106,9 @@ const ALIAS_GROUPS: &[&[&str]] = &[
         "job",
         "jobs",
     ],
-    &["packet", "packets", "pcap", "traffic", "network", "tshark", "tcpdump"],
+    &[
+        "packet", "packets", "pcap", "traffic", "network", "tshark", "tcpdump",
+    ],
     &["service", "daemon", "systemd", "systemctl", "process"],
     &["photo", "picture", "image", "screenshot", "visual"],
     &["hardware", "board", "gpio", "arduino", "nucleo", "register"],
@@ -179,13 +195,8 @@ pub fn tool_search_spec() -> ToolSpec {
 
 /// Append the internal discovery schema only when real registered tools remain
 /// discoverable. An already-complete selection pays no prompt cost for it.
-pub fn with_tool_search(
-    mut selected: Vec<ToolSpec>,
-    discoverable: &[ToolSpec],
-) -> Vec<ToolSpec> {
-    if !discoverable.is_empty()
-        && !selected.iter().any(|spec| spec.name == TOOL_SEARCH_NAME)
-    {
+pub fn with_tool_search(mut selected: Vec<ToolSpec>, discoverable: &[ToolSpec]) -> Vec<ToolSpec> {
+    if !discoverable.is_empty() && !selected.iter().any(|spec| spec.name == TOOL_SEARCH_NAME) {
         selected.push(tool_search_spec());
     }
     selected
@@ -220,8 +231,10 @@ pub fn search_catalogue(
     query: Option<&str>,
 ) -> (Vec<ToolSpec>, Vec<String>) {
     let specs = unique_specs(discoverable);
-    let by_name: HashMap<&str, &ToolSpec> =
-        specs.iter().map(|spec| (spec.name.as_str(), *spec)).collect();
+    let by_name: HashMap<&str, &ToolSpec> = specs
+        .iter()
+        .map(|spec| (spec.name.as_str(), *spec))
+        .collect();
     let mut activated = Vec::new();
     let mut unknown = Vec::new();
     let mut seen = HashSet::new();
@@ -241,14 +254,20 @@ pub fn search_catalogue(
 
     if let Some(query) = query.map(str::trim).filter(|query| !query.is_empty()) {
         let query_tokens = expanded_query_tokens(query);
-        let documents: Vec<ToolDocument> = specs.iter().map(|spec| ToolDocument::new(spec)).collect();
+        let documents: Vec<ToolDocument> =
+            specs.iter().map(|spec| ToolDocument::new(spec)).collect();
         let frequency = document_frequency(&documents);
         let mut ranked = documents
             .iter()
-            .filter_map(|doc| score_document(doc, &query_tokens, &frequency, documents.len() as f32))
+            .filter_map(|doc| {
+                score_document(doc, &query_tokens, &frequency, documents.len() as f32)
+            })
             .collect::<Vec<_>>();
         ranked.sort_by(|left, right| {
-            right.score.total_cmp(&left.score).then_with(|| left.name.cmp(&right.name))
+            right
+                .score
+                .total_cmp(&left.score)
+                .then_with(|| left.name.cmp(&right.name))
         });
         for score in ranked.into_iter().take(8) {
             if let Some(spec) = by_name.get(score.name.as_str()) {
@@ -759,7 +778,10 @@ mod tests {
             ),
             ("docker", "manage Docker containers and images"),
             ("packet_capture", "capture network packets with tshark"),
-            ("git_operations", "clone pull push and commit git repositories"),
+            (
+                "git_operations",
+                "clone pull push and commit git repositories",
+            ),
             ("db_query", "query a SQL or MongoDB database"),
             ("web_search_tool", "search the web for current news"),
             ("web_fetch", "read the full content of a web URL"),
@@ -934,7 +956,10 @@ mod tests {
             &["db_query".into(), "not_registered".into()],
             Some("network traffic"),
         );
-        let names = activated.iter().map(|spec| spec.name.as_str()).collect::<Vec<_>>();
+        let names = activated
+            .iter()
+            .map(|spec| spec.name.as_str())
+            .collect::<Vec<_>>();
         assert!(names.contains(&"db_query"));
         assert!(names.contains(&"packet_capture"));
         assert_eq!(unknown, ["not_registered"]);
@@ -973,7 +998,10 @@ mod tests {
     #[test]
     fn explicit_full_allowlist_is_unchanged_and_needs_no_discovery_tool() {
         let tools = registry();
-        let names = tools.iter().map(|spec| spec.name.as_str()).collect::<Vec<_>>();
+        let names = tools
+            .iter()
+            .map(|spec| spec.name.as_str())
+            .collect::<Vec<_>>();
         let route = direct_selection(&tools, &names, "explicit test-all allowlist");
         assert!(route.excluded.is_empty());
         let selected = with_tool_search(route.selected_specs(&tools), &[]);
@@ -1096,15 +1124,17 @@ mod tests {
         config.web_fetch.allowed_domains = vec!["example.com".into()];
         config.web_search.enabled = true;
         config.federation.enable_delegation = true;
-        config.db_connections.push(crate::config::DbConnectionConfig {
-            name: "routing-fixture".into(),
-            driver: crate::config::DbDriver::Sqlite,
-            uri: temp.path().join("fixture.sqlite3").display().to_string(),
-            database: None,
-            read_only: true,
-            max_rows: 50,
-            label: None,
-        });
+        config
+            .db_connections
+            .push(crate::config::DbConnectionConfig {
+                name: "routing-fixture".into(),
+                driver: crate::config::DbDriver::Sqlite,
+                uri: temp.path().join("fixture.sqlite3").display().to_string(),
+                database: None,
+                read_only: true,
+                max_rows: 50,
+                label: None,
+            });
 
         let security = std::sync::Arc::new(crate::security::SecurityPolicy::default());
         let memory_config = crate::config::MemoryConfig {
@@ -1144,7 +1174,11 @@ mod tests {
             &config,
         );
         let specs = tools.iter().map(|tool| tool.spec()).collect::<Vec<_>>();
-        assert!(specs.len() >= 40, "expected a large registry, got {}", specs.len());
+        assert!(
+            specs.len() >= 40,
+            "expected a large registry, got {}",
+            specs.len()
+        );
 
         for spec in &specs {
             let route = route_tools(&specs, &spec.name, 12);

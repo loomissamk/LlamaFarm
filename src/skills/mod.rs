@@ -1731,26 +1731,23 @@ prompts = ["Do not preload me"]
         let dir = tempfile::tempdir().unwrap();
         init_skills_dir(dir.path()).unwrap();
         assert!(dir.path().join("skills").join("README.md").exists());
-        assert!(
-            dir.path()
-                .join("skills")
-                .join("find-skills")
-                .join("SKILL.md")
-                .exists()
-        );
-        assert!(
-            dir.path()
-                .join("skills")
-                .join("skill-creator")
-                .join("SKILL.md")
-                .exists()
-        );
-        assert!(
-            dir.path()
-                .join("skills")
-                .join(".download-policy.toml")
-                .exists()
-        );
+        assert!(dir
+            .path()
+            .join("skills")
+            .join("find-skills")
+            .join("SKILL.md")
+            .exists());
+        assert!(dir
+            .path()
+            .join("skills")
+            .join("skill-creator")
+            .join("SKILL.md")
+            .exists());
+        assert!(dir
+            .path()
+            .join("skills")
+            .join(".download-policy.toml")
+            .exists());
     }
 
     #[test]
@@ -1759,20 +1756,18 @@ prompts = ["Do not preload me"]
         init_skills_dir(dir.path()).unwrap();
         init_skills_dir(dir.path()).unwrap(); // second call should not fail
         assert!(dir.path().join("skills").join("README.md").exists());
-        assert!(
-            dir.path()
-                .join("skills")
-                .join("find-skills")
-                .join("SKILL.md")
-                .exists()
-        );
-        assert!(
-            dir.path()
-                .join("skills")
-                .join("skill-creator")
-                .join("SKILL.md")
-                .exists()
-        );
+        assert!(dir
+            .path()
+            .join("skills")
+            .join("find-skills")
+            .join("SKILL.md")
+            .exists());
+        assert!(dir
+            .path()
+            .join("skills")
+            .join("skill-creator")
+            .join("SKILL.md")
+            .exists());
     }
 
     #[test]

@@ -7385,9 +7385,7 @@ impl Config {
             }
         }
 
-        if let Ok(max_no_progress_spins) =
-            std::env::var("LLAMAFARM_AGENT_MAX_NO_PROGRESS_SPINS")
-        {
+        if let Ok(max_no_progress_spins) = std::env::var("LLAMAFARM_AGENT_MAX_NO_PROGRESS_SPINS") {
             match max_no_progress_spins.trim().parse::<usize>() {
                 Ok(value) if value > 0 => self.agent.max_no_progress_spins = value,
                 _ => tracing::warn!(

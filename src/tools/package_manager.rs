@@ -458,10 +458,7 @@ mod tests {
     fn timeout_defaults_to_unlimited() {
         let schema = PackageManagerTool::new(permissive()).parameters_schema();
         assert_eq!(schema["properties"]["timeout_secs"]["default"], 0);
-        for manager in schema["properties"]["manager"]["enum"]
-            .as_array()
-            .unwrap()
-        {
+        for manager in schema["properties"]["manager"]["enum"].as_array().unwrap() {
             assert!(which::which(manager.as_str().unwrap()).is_ok());
         }
     }

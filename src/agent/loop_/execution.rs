@@ -1,5 +1,5 @@
 use super::parsing::ParsedToolCall;
-use super::{TOOL_CACHE, ToolLoopCancelled, scrub_credentials};
+use super::{scrub_credentials, ToolLoopCancelled, TOOL_CACHE};
 use crate::agent::tool_cache::ToolResultCache;
 use crate::approval::ApprovalManager;
 use crate::observability::{Observer, ObserverEvent};

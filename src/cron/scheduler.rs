@@ -53,14 +53,7 @@ pub async fn run(config: Config) -> Result<()> {
             }
         };
 
-        launch_due_jobs(
-            &config,
-            &security,
-            &in_flight,
-            jobs,
-            SCHEDULER_COMPONENT,
-        )
-        .await;
+        launch_due_jobs(&config, &security, &in_flight, jobs, SCHEDULER_COMPONENT).await;
     }
 }
 
@@ -139,8 +132,7 @@ async fn launch_due_jobs(
     crate::health::mark_component_ok(component);
     let jobs = {
         let mut active = in_flight.lock().await;
-        let available =
-            available_scheduler_slots(config.scheduler.max_concurrent, active.len());
+        let available = available_scheduler_slots(config.scheduler.max_concurrent, active.len());
         reserve_due_jobs(jobs, &mut active, available)
     };
 
@@ -703,8 +695,7 @@ mod tests {
         later_b.id = "later-b".to_string();
 
         let available = available_scheduler_slots(0, active.len());
-        let reserved =
-            reserve_due_jobs(vec![long, later_a, later_b], &mut active, available);
+        let reserved = reserve_due_jobs(vec![long, later_a, later_b], &mut active, available);
 
         assert_eq!(
             reserved

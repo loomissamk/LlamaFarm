@@ -9,7 +9,7 @@ use crate::providers::traits::{ChatMessage, StreamOptions};
 use axum::{
     body::Body,
     extract::{ConnectInfo, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Json},
 };
 use futures_util::StreamExt;

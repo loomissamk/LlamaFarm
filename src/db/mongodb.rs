@@ -2,7 +2,7 @@ use super::{ColumnInfo, DbAdapter, DbSchema, QueryResult, TableInfo};
 use anyhow::Result;
 use async_trait::async_trait;
 use futures_util::StreamExt;
-use mongodb::{Client, bson};
+use mongodb::{bson, Client};
 use serde_json::Value;
 
 pub struct MongoAdapter {

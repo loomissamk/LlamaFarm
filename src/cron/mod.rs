@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::security::SecurityPolicy;
-use anyhow::{Result, bail};
+use anyhow::{bail, Result};
 
 pub mod consolidation;
 pub(crate) mod schedule;

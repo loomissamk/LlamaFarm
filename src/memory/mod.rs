@@ -19,8 +19,8 @@ pub mod vector;
 
 #[allow(unused_imports)]
 pub use backend::{
-    MemoryBackendKind, MemoryBackendProfile, classify_memory_backend, default_memory_backend_key,
-    memory_backend_profile, selectable_memory_backends,
+    classify_memory_backend, default_memory_backend_key, memory_backend_profile,
+    selectable_memory_backends, MemoryBackendKind, MemoryBackendProfile,
 };
 pub use lucid::LucidMemory;
 #[cfg(feature = "memory-mariadb")]

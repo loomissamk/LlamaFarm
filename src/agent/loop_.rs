@@ -223,7 +223,9 @@ pub(crate) async fn with_dynamic_tool_catalogue<F>(
 where
     F: std::future::Future,
 {
-    TOOL_LOOP_DISCOVERABLE_TOOLS.scope(discoverable, future).await
+    TOOL_LOOP_DISCOVERABLE_TOOLS
+        .scope(discoverable, future)
+        .await
 }
 
 /// Scope an exact-name acceptance contract to one tool loop. Ordinary turns
@@ -3165,7 +3167,10 @@ fn tool_search_result_text(activated: &[crate::tools::ToolSpec], unknown: &[Stri
         ));
     }
     if !unknown.is_empty() {
-        parts.push(format!("Unknown or unavailable names: {}.", unknown.join(", ")));
+        parts.push(format!(
+            "Unknown or unavailable names: {}.",
+            unknown.join(", ")
+        ));
     }
     parts.join(" ")
 }
@@ -3400,7 +3405,10 @@ pub(crate) async fn run_tool_call_loop(
                 }
             }
             if !tool_specs.iter().any(|spec| spec.name == "task_plan") {
-                if let Some(tool) = tools_registry.iter().find(|tool| tool.name() == "task_plan") {
+                if let Some(tool) = tools_registry
+                    .iter()
+                    .find(|tool| tool.name() == "task_plan")
+                {
                     tool_specs.push(tool.spec());
                 }
             }
@@ -3954,9 +3962,7 @@ pub(crate) async fn run_tool_call_loop(
                 // bounded progress the way a normal long-answer continuation
                 // does — it's stuck. Without this, the loop above (which has no
                 // overall iteration cap by design) would checkpoint forever.
-                if consecutive_empty_output_budget_checkpoints
-                    >= max_no_progress_spins
-                {
+                if consecutive_empty_output_budget_checkpoints >= max_no_progress_spins {
                     runtime_trace::record_event(
                         "llm_output_budget_stall_hard_exit",
                         Some(channel_name),
@@ -4099,8 +4105,7 @@ pub(crate) async fn run_tool_call_loop(
                 && !dynamic_discovery_fail_open_used
                 && !discoverable_tools.is_empty()
                 && latest_external_user_request(history).is_some_and(|request| {
-                    !is_planning_only_request(request)
-                        && !is_informational_agent_request(request)
+                    !is_planning_only_request(request) && !is_informational_agent_request(request)
                 })
                 && (looks_like_deferred_tool_action_without_call(&display_text)
                     || looks_like_tool_unavailability_claim(&display_text, &tool_specs));
@@ -4251,11 +4256,7 @@ pub(crate) async fn run_tool_call_loop(
                 {
                     return return_final_response(
                         history,
-                        append_tool_audit_ledger(
-                            final_text,
-                            &required_audit_tools,
-                            &audit_results,
-                        ),
+                        append_tool_audit_ledger(final_text, &required_audit_tools, &audit_results),
                         on_delta.as_ref(),
                         cancellation_token.as_ref(),
                         None,
@@ -4793,9 +4794,8 @@ pub(crate) async fn run_tool_call_loop(
                     .iter()
                     .all(|spec| !blocked_tools.contains(&spec.name))
                 {
-                    tool_specs.retain(|spec| {
-                        spec.name != crate::agent::tool_router::TOOL_SEARCH_NAME
-                    });
+                    tool_specs
+                        .retain(|spec| spec.name != crate::agent::tool_router::TOOL_SEARCH_NAME);
                 }
                 let mut output = tool_search_result_text(&dynamically_activated_specs, &unknown);
                 if recovery_fail_open {
@@ -5310,10 +5310,13 @@ pub(crate) async fn run_tool_call_loop(
         }
 
         for (tool_name, _, outcome) in ordered_results.iter().flatten() {
-            if required_audit_tools.iter().any(|required| required == tool_name) {
-                audit_results.entry(tool_name.clone()).or_insert_with(|| {
-                    (outcome.success, outcome.output.clone())
-                });
+            if required_audit_tools
+                .iter()
+                .any(|required| required == tool_name)
+            {
+                audit_results
+                    .entry(tool_name.clone())
+                    .or_insert_with(|| (outcome.success, outcome.output.clone()));
             }
         }
 
@@ -6809,9 +6812,8 @@ mod tests {
 
         let ledger = append_tool_audit_ledger("Model summary".to_string(), &required, &results);
 
-        assert!(ledger.contains(
-            "1 passed; 1 failed or blocked; 0 unattempted; 2/2 exact tools attempted"
-        ));
+        assert!(ledger
+            .contains("1 passed; 1 failed or blocked; 0 unattempted; 2/2 exact tools attempted"));
         assert!(ledger.contains("`shell` — PASS: command completed"));
         assert!(ledger.contains("`file_read` — FAIL/BLOCKED: Denied by policy"));
         assert!(!ledger.contains("shell-substitute"));
@@ -6840,15 +6842,20 @@ mod tests {
             .into_iter()
             .collect::<HashSet<_>>();
 
-        let activated = activate_remaining_discoverable(
-            &mut selected,
-            &mut blocked,
-            &discoverable,
-        );
+        let activated = activate_remaining_discoverable(&mut selected, &mut blocked, &discoverable);
 
-        assert_eq!(activated.iter().map(|spec| spec.name.as_str()).collect::<Vec<_>>(), ["db_query"]);
+        assert_eq!(
+            activated
+                .iter()
+                .map(|spec| spec.name.as_str())
+                .collect::<Vec<_>>(),
+            ["db_query"]
+        );
         assert!(!blocked.contains("db_query"));
-        assert!(blocked.contains("shell"), "persona-denied tool must remain blocked");
+        assert!(
+            blocked.contains("shell"),
+            "persona-denied tool must remain blocked"
+        );
         assert!(selected.iter().any(|spec| spec.name == "db_query"));
         assert!(selected.iter().all(|spec| spec.name != "shell"));
         assert!(selected

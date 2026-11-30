@@ -99,11 +99,9 @@ mod tests {
 
         let result = tool.execute(json!({})).await.unwrap();
         assert!(!result.success);
-        assert!(
-            result
-                .error
-                .unwrap_or_default()
-                .contains("cron is disabled")
-        );
+        assert!(result
+            .error
+            .unwrap_or_default()
+            .contains("cron is disabled"));
     }
 }

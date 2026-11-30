@@ -3,16 +3,19 @@ pub mod traits;
 
 #[allow(unused_imports)]
 pub use schema::{
-    AgentConfig, AgentExecutionMode, AgentsIpcConfig, AuditConfig, AutonomyConfig,
-    BrowserComputerUseConfig, BrowserConfig, BuiltinHooksConfig, ChannelsConfig,
-    ClassificationRule, ComposioConfig, Config, CoordinationConfig, CostConfig, CronConfig,
-    DbConnectionConfig, DbDriver, DelegateAgentConfig, DiscordConfig, DockerRuntimeConfig,
-    EmbeddingRouteConfig, EstopConfig, FederationConfig, FederationDiscoveryMode, FederationRole,
-    FeishuConfig, GatewayConfig, GroupReplyConfig, GroupReplyMode, HardwareConfig,
-    HardwareTransport, HeartbeatConfig, HooksConfig, HostRunnerConfig, HttpRequestConfig, IMessageConfig,
-    IdentityConfig, LarkConfig, MatrixConfig, MemoryConfig, ModelRouteConfig, MultimodalConfig,
-    NextcloudTalkConfig, NonCliNaturalLanguageApprovalMode, ObservabilityConfig, OtpConfig,
-    OtpMethod, PeripheralBoardConfig, PeripheralsConfig, ProviderConfig, ProxyConfig, ProxyScope,
+    apply_runtime_proxy_to_builder, build_runtime_proxy_client,
+    build_runtime_proxy_client_with_optional_timeouts, build_runtime_proxy_client_with_timeouts,
+    runtime_proxy_config, set_runtime_proxy_config, AgentConfig, AgentExecutionMode,
+    AgentsIpcConfig, AuditConfig, AutonomyConfig, BrowserComputerUseConfig, BrowserConfig,
+    BuiltinHooksConfig, ChannelsConfig, ClassificationRule, ComposioConfig, Config,
+    CoordinationConfig, CostConfig, CronConfig, DbConnectionConfig, DbDriver, DelegateAgentConfig,
+    DiscordConfig, DockerRuntimeConfig, EmbeddingRouteConfig, EstopConfig, FederationConfig,
+    FederationDiscoveryMode, FederationRole, FeishuConfig, GatewayConfig, GroupReplyConfig,
+    GroupReplyMode, HardwareConfig, HardwareTransport, HeartbeatConfig, HooksConfig,
+    HostRunnerConfig, HttpRequestConfig, IMessageConfig, IdentityConfig, LarkConfig, MatrixConfig,
+    MemoryConfig, ModelRouteConfig, MultimodalConfig, NextcloudTalkConfig,
+    NonCliNaturalLanguageApprovalMode, ObservabilityConfig, OtpConfig, OtpMethod,
+    PeripheralBoardConfig, PeripheralsConfig, ProviderConfig, ProxyConfig, ProxyScope,
     QdrantConfig, QueryClassificationConfig, ReliabilityConfig, ResearchPhaseConfig,
     ResearchTrigger, ResourceLimitsConfig, RuntimeConfig, SandboxBackend, SandboxConfig,
     SchedulerConfig, SecretsConfig, SecurityConfig, SkillsConfig, SkillsPromptInjectionMode,
@@ -20,9 +23,6 @@ pub use schema::{
     StorageProviderSection, StreamMode, SyscallAnomalyConfig, TelegramConfig, TranscriptionConfig,
     TunnelConfig, WasmCapabilityEscalationMode, WasmModuleHashPolicy, WasmRuntimeConfig,
     WasmSecurityConfig, WebFetchConfig, WebSearchConfig, WebhookConfig, WorkspacesConfig,
-    apply_runtime_proxy_to_builder, build_runtime_proxy_client,
-    build_runtime_proxy_client_with_optional_timeouts, build_runtime_proxy_client_with_timeouts,
-    runtime_proxy_config, set_runtime_proxy_config,
 };
 
 pub fn name_and_presence<T: traits::ChannelConfig>(channel: Option<&T>) -> (&'static str, bool) {

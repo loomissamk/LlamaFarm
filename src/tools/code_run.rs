@@ -9,7 +9,7 @@
 
 use super::process_group::{self, ProcessGroupGuard};
 use super::traits::{Tool, ToolResult};
-use crate::security::{SecurityPolicy, policy::ToolOperation};
+use crate::security::{policy::ToolOperation, SecurityPolicy};
 use async_trait::async_trait;
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -278,9 +278,7 @@ impl Tool for CodeRunTool {
         let timeout = (timeout_secs > 0).then(|| Duration::from_secs(timeout_secs));
         let stdin_data = args.get("stdin").and_then(|v| v.as_str());
 
-        let run_dir = self
-            .scratch_root
-            .join(uuid::Uuid::new_v4().to_string());
+        let run_dir = self.scratch_root.join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&run_dir)?;
         let scratch_guard = ScratchDirGuard(run_dir.clone());
         let src = run_dir.join(spec.source);
@@ -290,16 +288,12 @@ impl Tool for CodeRunTool {
         // Compile step (compiled languages only).
         if !spec.compile.is_empty() {
             let argv = substitute(spec.compile, &src, &bin);
-            let (ok, out, err, code_num) =
-                run_command(&argv, &run_dir, None, timeout).await?;
+            let (ok, out, err, code_num) = run_command(&argv, &run_dir, None, timeout).await?;
             if !ok {
                 return Ok(ToolResult {
                     success: false,
                     output: out,
-                    error: Some(format!(
-                        "compilation failed (exit {:?}):\n{err}",
-                        code_num
-                    )),
+                    error: Some(format!("compilation failed (exit {:?}):\n{err}", code_num)),
                 });
             }
         }
@@ -322,7 +316,11 @@ impl Tool for CodeRunTool {
         Ok(ToolResult {
             success: ok,
             output,
-            error: if ok { None } else { Some("program exited non-zero".into()) },
+            error: if ok {
+                None
+            } else {
+                Some("program exited non-zero".into())
+            },
         })
     }
 }
@@ -412,12 +410,12 @@ mod tests {
     #[tokio::test]
     async fn missing_both_code_and_command_still_errors() {
         let (tool, _tmp) = tool();
-        let result = tool
-            .execute(json!({"language": "python"}))
-            .await
-            .unwrap();
+        let result = tool.execute(json!({"language": "python"})).await.unwrap();
         assert!(!result.success);
-        assert_eq!(result.error.as_deref(), Some("Parameter 'code' is required"));
+        assert_eq!(
+            result.error.as_deref(),
+            Some("Parameter 'code' is required")
+        );
     }
 
     #[tokio::test]
@@ -476,6 +474,10 @@ mod tests {
             .await
             .unwrap();
         assert!(!result.success);
-        assert!(result.error.as_deref().unwrap_or("").contains("compilation failed"));
+        assert!(result
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("compilation failed"));
     }
 }

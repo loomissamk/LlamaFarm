@@ -5,15 +5,15 @@
 use super::AppState;
 use axum::{
     extract::State,
-    http::{HeaderMap, StatusCode, header},
+    http::{header, HeaderMap, StatusCode},
     response::{
-        IntoResponse,
         sse::{Event, KeepAlive, Sse},
+        IntoResponse,
     },
 };
 use std::convert::Infallible;
-use tokio_stream::StreamExt;
 use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::StreamExt;
 
 /// GET /api/events — SSE event stream
 pub async fn handle_sse_events(

@@ -1484,7 +1484,10 @@ async fn handle_agent(
         });
 
     let result = crate::agent::run_ledger::RUN_LEDGER
-        .scope(Some(ledger.clone()), run_gateway_chat_with_tools(&state, message))
+        .scope(
+            Some(ledger.clone()),
+            run_gateway_chat_with_tools(&state, message),
+        )
         .await;
     let response = match result {
         Ok(response) => {
@@ -3050,7 +3053,8 @@ Reminder set successfully."#;
         let memory: Arc<dyn Memory> = Arc::new(MockMemory);
         let paired_token = "zc_test_token".to_string();
 
-        let workspace_dir = std::env::temp_dir().join(format!("llamafarm-agent-ledger-{}", Uuid::new_v4()));
+        let workspace_dir =
+            std::env::temp_dir().join(format!("llamafarm-agent-ledger-{}", Uuid::new_v4()));
         let mut config = Config::default();
         config.workspace_dir = workspace_dir.clone();
         let state = AppState {
@@ -3099,12 +3103,17 @@ Reminder set successfully."#;
         assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
 
         let mut headers = HeaderMap::new();
-        headers.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer zc_test_token"));
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer zc_test_token"),
+        );
         let authorized = handle_agent(
             State(state),
             test_connect_info(),
             headers,
-            Ok(Json(AgentBody { message: "hello".into() })),
+            Ok(Json(AgentBody {
+                message: "hello".into(),
+            })),
         )
         .await
         .into_response();
@@ -3117,8 +3126,11 @@ Reminder set successfully."#;
         assert!(parsed["error"].as_str().is_some());
         let run_id = parsed["run_id"].as_str().unwrap();
         assert!(Uuid::parse_str(run_id).is_ok());
-        let ledger_path = workspace_dir.join("state/runs").join(format!("{run_id}.ledger.json"));
-        let ledger: serde_json::Value = serde_json::from_slice(&std::fs::read(ledger_path).unwrap()).unwrap();
+        let ledger_path = workspace_dir
+            .join("state/runs")
+            .join(format!("{run_id}.ledger.json"));
+        let ledger: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(ledger_path).unwrap()).unwrap();
         assert_eq!(ledger["meta"]["status"], "failed");
         let _ = std::fs::remove_dir_all(workspace_dir);
     }

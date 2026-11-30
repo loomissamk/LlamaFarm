@@ -570,11 +570,9 @@ mod tests {
             "audit: type=1326 syscall=openat denied",
             Some(1),
         );
-        assert!(
-            alerts
-                .iter()
-                .any(|alert| alert.kind == SyscallAnomalyKind::UnknownSyscall)
-        );
+        assert!(alerts
+            .iter()
+            .any(|alert| alert.kind == SyscallAnomalyKind::UnknownSyscall));
     }
 
     #[test]
@@ -592,11 +590,9 @@ mod tests {
             "seccomp denied syscall=openat\nseccomp denied syscall=openat",
             Some(1),
         );
-        assert!(
-            alerts
-                .iter()
-                .any(|alert| alert.kind == SyscallAnomalyKind::DeniedRateExceeded)
-        );
+        assert!(alerts
+            .iter()
+            .any(|alert| alert.kind == SyscallAnomalyKind::DeniedRateExceeded));
     }
 
     #[test]
@@ -632,11 +628,9 @@ mod tests {
             "seccomp denied syscall=openat\nseccomp denied syscall=openat",
             Some(1),
         );
-        assert!(
-            first
-                .iter()
-                .any(|alert| alert.kind == SyscallAnomalyKind::DeniedRateExceeded)
-        );
+        assert!(first
+            .iter()
+            .any(|alert| alert.kind == SyscallAnomalyKind::DeniedRateExceeded));
 
         let second = detector.inspect_command_output(
             "echo hi",

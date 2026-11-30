@@ -280,9 +280,7 @@ impl Tool for WorkspaceRagTool {
                 if !matched {
                     return Ok(ToolResult {
                         success: true,
-                        output: format!(
-                            "No passages matched '{query}' across {docs} document(s)."
-                        ),
+                        output: format!("No passages matched '{query}' across {docs} document(s)."),
                         error: None,
                     });
                 }

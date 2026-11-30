@@ -1441,7 +1441,7 @@ impl LarkChannel {
         tx: tokio::sync::mpsc::Sender<ChannelMessage>,
     ) -> anyhow::Result<()> {
         self.ensure_bot_open_id().await;
-        use axum::{Json, Router, extract::State, routing::post};
+        use axum::{extract::State, routing::post, Json, Router};
 
         #[derive(Clone)]
         struct AppState {

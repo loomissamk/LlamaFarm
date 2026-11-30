@@ -181,9 +181,7 @@ mod tests {
 
             assert_eq!(
                 sanitized,
-                format!(
-                    "server rejected {scheme}://reader:***MASKED***@db.internal/research"
-                )
+                format!("server rejected {scheme}://reader:***MASKED***@db.internal/research")
             );
             assert!(!sanitized.contains("private-value"));
         }

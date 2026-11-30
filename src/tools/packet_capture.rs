@@ -7,7 +7,7 @@
 //! (`--build-arg LLAMAFARM_LAB_TOOLS=1`); reports cleanly if unavailable.
 
 use super::traits::{Tool, ToolResult};
-use crate::security::{SecurityPolicy, policy::ToolOperation};
+use crate::security::{policy::ToolOperation, SecurityPolicy};
 use async_trait::async_trait;
 use serde_json::json;
 use std::path::PathBuf;
@@ -100,7 +100,10 @@ impl Tool for PacketCaptureTool {
         let interface = args
             .get("interface")
             .and_then(|v| v.as_str())
-            .filter(|s| s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')))
+            .filter(|s| {
+                s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            })
             .unwrap_or("any")
             .to_string();
         let packets = args
@@ -135,7 +138,8 @@ impl Tool for PacketCaptureTool {
         match engine {
             "tshark" => {
                 cmd.arg("-c").arg(packets.to_string());
-                cmd.arg("-a").arg(format!("duration:{}", duration.as_secs()));
+                cmd.arg("-a")
+                    .arg(format!("duration:{}", duration.as_secs()));
                 if !filter.is_empty() {
                     cmd.arg("-f").arg(filter);
                 }
@@ -149,11 +153,7 @@ impl Tool for PacketCaptureTool {
             }
         }
 
-        let run = tokio::time::timeout(
-            duration + Duration::from_secs(5),
-            cmd.output(),
-        )
-        .await;
+        let run = tokio::time::timeout(duration + Duration::from_secs(5), cmd.output()).await;
 
         let output = match run {
             Ok(Ok(o)) => o,
@@ -226,6 +226,10 @@ mod tests {
         let tool = PacketCaptureTool::new(Arc::new(policy), tmp.path().to_path_buf());
         let r = tool.execute(json!({})).await.unwrap();
         assert!(!r.success);
-        assert!(r.error.as_deref().unwrap_or("").contains("LLAMAFARM_LAB_TOOLS"));
+        assert!(r
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("LLAMAFARM_LAB_TOOLS"));
     }
 }

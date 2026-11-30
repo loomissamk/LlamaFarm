@@ -1,6 +1,6 @@
 use super::traits::{Tool, ToolResult};
 use super::url_validation::{
-    DomainPolicy, UrlSchemePolicy, normalize_allowed_domains, validate_url,
+    normalize_allowed_domains, validate_url, DomainPolicy, UrlSchemePolicy,
 };
 use crate::security::SecurityPolicy;
 use async_trait::async_trait;

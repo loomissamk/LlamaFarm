@@ -1,12 +1,12 @@
 use super::traits::{Memory, MemoryCategory};
 use super::{
-    MemoryBackendKind, classify_memory_backend, create_memory_for_migration,
-    effective_memory_backend_name,
+    classify_memory_backend, create_memory_for_migration, effective_memory_backend_name,
+    MemoryBackendKind,
 };
 use crate::config::Config;
 #[cfg(any(feature = "memory-postgres", feature = "memory-mariadb"))]
 use anyhow::Context;
-use anyhow::{Result, bail};
+use anyhow::{bail, Result};
 use console::style;
 
 /// Handle `llamafarm memory <subcommand>` CLI commands.

@@ -637,7 +637,7 @@ impl Provider for AnthropicProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::anthropic_token::{AnthropicAuthKind, detect_auth_kind};
+    use crate::auth::anthropic_token::{detect_auth_kind, AnthropicAuthKind};
 
     #[test]
     fn creates_with_key() {
@@ -1265,7 +1265,7 @@ mod tests {
     /// ALL conversation turns and native tool definitions.
     #[tokio::test]
     async fn chat_with_tools_sends_full_history_and_native_tools() {
-        use axum::{Json, Router, routing::post};
+        use axum::{routing::post, Json, Router};
         use std::sync::{Arc, Mutex};
         use tokio::net::TcpListener;
 

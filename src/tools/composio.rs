@@ -7,8 +7,8 @@
 // The Composio API key is stored in the encrypted secret store.
 
 use super::traits::{Tool, ToolResult};
-use crate::security::SecurityPolicy;
 use crate::security::policy::ToolOperation;
+use crate::security::SecurityPolicy;
 use anyhow::Context;
 use async_trait::async_trait;
 use parking_lot::RwLock;
@@ -1333,16 +1333,12 @@ mod tests {
     #[test]
     fn composio_tool_has_description() {
         let _tool = ComposioTool::new("test-key", None, test_security());
-        assert!(
-            !ComposioTool::new("test-key", None, test_security())
-                .description()
-                .is_empty()
-        );
-        assert!(
-            ComposioTool::new("test-key", None, test_security())
-                .description()
-                .contains("1000+")
-        );
+        assert!(!ComposioTool::new("test-key", None, test_security())
+            .description()
+            .is_empty());
+        assert!(ComposioTool::new("test-key", None, test_security())
+            .description()
+            .contains("1000+"));
     }
 
     #[test]
@@ -1421,13 +1417,11 @@ mod tests {
             .await
             .unwrap();
         assert!(!result.success);
-        assert!(
-            result
-                .error
-                .as_deref()
-                .unwrap_or("")
-                .contains("read-only mode")
-        );
+        assert!(result
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("read-only mode"));
     }
 
     #[tokio::test]
@@ -1445,13 +1439,11 @@ mod tests {
             .await
             .unwrap();
         assert!(!result.success);
-        assert!(
-            result
-                .error
-                .as_deref()
-                .unwrap_or("")
-                .contains("Rate limit exceeded")
-        );
+        assert!(result
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("Rate limit exceeded"));
     }
 
     // ── API response parsing ──────────────────────────────────

@@ -1,7 +1,7 @@
 use super::traits::{Tool, ToolResult};
 use crate::memory::Memory;
-use crate::security::SecurityPolicy;
 use crate::security::policy::ToolOperation;
+use crate::security::SecurityPolicy;
 use async_trait::async_trait;
 use serde_json::json;
 use std::sync::Arc;
@@ -148,13 +148,11 @@ mod tests {
         let tool = MemoryForgetTool::new(mem.clone(), readonly);
         let result = tool.execute(json!({"key": "temp"})).await.unwrap();
         assert!(!result.success);
-        assert!(
-            result
-                .error
-                .as_deref()
-                .unwrap_or("")
-                .contains("read-only mode")
-        );
+        assert!(result
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("read-only mode"));
         assert!(mem.get("temp").await.unwrap().is_some());
     }
 
@@ -171,13 +169,11 @@ mod tests {
         let tool = MemoryForgetTool::new(mem.clone(), limited);
         let result = tool.execute(json!({"key": "temp"})).await.unwrap();
         assert!(!result.success);
-        assert!(
-            result
-                .error
-                .as_deref()
-                .unwrap_or("")
-                .contains("Rate limit exceeded")
-        );
+        assert!(result
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("Rate limit exceeded"));
         assert!(mem.get("temp").await.unwrap().is_some());
     }
 }

@@ -8,7 +8,7 @@
 //! artifacts live in one throwaway location.
 
 use super::traits::{Tool, ToolResult};
-use crate::security::{SecurityPolicy, policy::ToolOperation};
+use crate::security::{policy::ToolOperation, SecurityPolicy};
 use async_trait::async_trait;
 use serde_json::json;
 use std::path::PathBuf;
@@ -133,7 +133,10 @@ impl Tool for GitWorktreeTool {
     }
 
     async fn execute(&self, args: serde_json::Value) -> anyhow::Result<ToolResult> {
-        let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("list");
+        let action = args
+            .get("action")
+            .and_then(|v| v.as_str())
+            .unwrap_or("list");
 
         // Mutating actions require Act permission; list is read-only.
         if action != "list" {
@@ -244,11 +247,15 @@ impl Tool for GitWorktreeTool {
                         error: Some(format!("merge failed (worktree kept for inspection): {e}")),
                     });
                 }
-                let _ = self.run_git(&["worktree", "remove", "--force", &path_str]).await;
+                let _ = self
+                    .run_git(&["worktree", "remove", "--force", &path_str])
+                    .await;
                 let _ = self.run_git(&["branch", "-D", &branch]).await;
                 Ok(ToolResult {
                     success: true,
-                    output: format!("Adopted '{name}': merged '{branch}' and removed the worktree."),
+                    output: format!(
+                        "Adopted '{name}': merged '{branch}' and removed the worktree."
+                    ),
                     error: None,
                 })
             }

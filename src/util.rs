@@ -215,7 +215,8 @@ mod tests {
 
     #[test]
     fn output_shows_uncaught_exception_detects_python_traceback() {
-        let output = "Traceback (most recent call last):\n  File \"x.py\", line 1\nRuntimeError: boom";
+        let output =
+            "Traceback (most recent call last):\n  File \"x.py\", line 1\nRuntimeError: boom";
         assert!(output_shows_uncaught_exception(output));
     }
 
